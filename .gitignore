@@ -48,3 +48,5 @@ next-env.d.ts
 !/backend/uploads/.gitkeep
 /backend/generated_projects/*
 !/backend/generated_projects/.gitkeep
+/backend/project_versions/*
+!/backend/project_versions/.gitkeep

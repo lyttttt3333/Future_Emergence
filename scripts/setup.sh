@@ -31,6 +31,16 @@ if [[ -z "$PYTHON" ]]; then
   exit 1
 fi
 
+if ! command -v claude >/dev/null 2>&1; then
+  echo "需要先安装 Claude Code：npm install -g @anthropic-ai/claude-code"
+  exit 1
+fi
+
+if ! command -v tmux >/dev/null 2>&1; then
+  echo "需要先安装 tmux。macOS 可运行：brew install tmux"
+  exit 1
+fi
+
 if [[ ! -d node_modules ]]; then
   echo "安装网页依赖…"
   npm ci
@@ -46,7 +56,7 @@ echo "安装 Agent 后端依赖…"
 
 if [[ ! -f backend/.env ]]; then
   cp backend/.env.example backend/.env
-  echo "已创建 backend/.env，请在里面填写 DEEPSEEK_API_KEY。"
+  echo "已创建 backend/.env，请确认 Claude Code 已安装并配置 GLM。"
 fi
 
-echo "准备完成。填写 API Key 后运行 ./scripts/start.sh"
+echo "准备完成。确认 claude --version 可用后运行 ./scripts/start.sh"

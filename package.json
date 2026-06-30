@@ -9,7 +9,7 @@
     "dev": "vinext dev",
     "build": "vinext build",
     "start": "vinext start",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .venv --ignore-pattern backend/generated_projects --ignore-pattern backend/uploads",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .venv --ignore-pattern backend/generated_projects --ignore-pattern backend/project_versions --ignore-pattern backend/uploads",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

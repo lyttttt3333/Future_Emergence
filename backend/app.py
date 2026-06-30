@@ -1,11 +1,15 @@
-"""FastAPI bridge that exposes AgentScope events to the browser as SSE."""
+"""FastAPI bridge between the browser and the local Claude Code harness."""
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import time
 import uuid
+import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,16 +28,33 @@ from .agent_service import (
     CreationPlan,
     HistoryMessage,
     PlanStep,
+    claude_runtime_status,
     create_plan,
     generate_file,
     generate_site,
 )
 from .project_store import (
+    project_directory,
     read_project,
     read_project_file,
     validate_project_id,
     write_project,
     write_project_file,
+)
+from .workspace_protocol import (
+    append_activity_event,
+    append_latency_record,
+    begin_activity,
+    read_activity,
+    read_latency_records,
+    summarize_latency,
+)
+from .version_store import (
+    begin_revision,
+    finalize_current_version,
+    list_versions,
+    read_revision,
+    read_version_file,
 )
 
 
@@ -43,8 +64,9 @@ load_dotenv(BACKEND_DIR / ".env")
 UPLOAD_DIR = BACKEND_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
+logger = logging.getLogger(__name__)
 
-app = FastAPI(title="小搭 Agent Bridge", version="0.1.0")
+app = FastAPI(title="小搭 Agent Bridge", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")],
@@ -68,6 +90,13 @@ class GenerateStepRequest(BaseModel):
     plan: CreationPlan
     step: PlanStep
     attachments: list[dict[str, Any]] = Field(default_factory=list)
+    client_started_at_ms: float | None = None
+
+
+class FinalizeVersionRequest(BaseModel):
+    project_id: str
+    message: str = Field(default="", max_length=4_000)
+    summary: str = Field(default="作品检查完成", max_length=500)
 
 
 def sse(payload: dict[str, Any]) -> str:
@@ -105,25 +134,57 @@ def parse_history(raw: str) -> list[HistoryMessage]:
         return []
 
 
-@app.get("/api/health")
-async def health() -> dict[str, Any]:
-    key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-    return {
-        "ok": True,
-        "agent": "AgentScope",
-        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-v4-flash"),
-        "configured": bool(key and not key.startswith("请替换")),
-    }
+def now_ms() -> float:
+    return time.time_ns() / 1_000_000
 
 
-@app.get("/api/projects/{project_id}/preview", response_class=HTMLResponse)
-async def preview_project(project_id: str, request: Request) -> HTMLResponse:
+def valid_start_ms(client_started_at_ms: float | None, received_at_ms: float) -> tuple[float, str]:
+    """Use the browser click time when it is plausibly from this local machine."""
+    if (
+        isinstance(client_started_at_ms, (int, float))
+        and received_at_ms - 86_400_000 <= client_started_at_ms <= received_at_ms + 300_000
+    ):
+        return float(client_started_at_ms), "browser_click"
+    return received_at_ms, "api_received"
+
+
+def iso_from_ms(value: float | None) -> str | None:
+    if value is None:
+        return None
+    return datetime.fromtimestamp(value / 1_000, tz=timezone.utc).isoformat()
+
+
+def record_latency(project_id: str, payload: dict[str, Any]) -> None:
+    """Keep observability best-effort so a log failure cannot break a child's build."""
     try:
-        safe_id = validate_project_id(project_id)
-        html = read_project_file(safe_id, "index.html")
-    except (ValueError, FileNotFoundError) as exc:
-        raise HTTPException(status_code=404, detail="作品还没有生成") from exc
+        append_latency_record(project_id, payload)
+    except (OSError, ValueError, TypeError):
+        logger.exception("Failed to persist latency for project %s", project_id)
 
+
+async def wait_for_project_worker(
+    project_id: str,
+    activity_id: str,
+    timeout_seconds: int = 300,
+) -> None:
+    queue = project_directory(project_id) / ".kid-vibe" / "runtime" / "queue"
+    deadline = time.monotonic() + timeout_seconds
+    announced = False
+    while queue.is_dir() and any(queue.glob("*.json")):
+        if not announced:
+            append_activity_event(
+                project_id,
+                activity_id,
+                "wait_background",
+                "正在等待上一节点的 Agent 后台收尾",
+            )
+            announced = True
+        if time.monotonic() >= deadline:
+            raise RuntimeError("等待 Agent 后台收尾超时")
+        await asyncio.sleep(0.2)
+
+
+def project_html_response(html: str, request: Request) -> HTMLResponse:
     frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
     backend_origin = str(request.base_url).rstrip("/")
     return HTMLResponse(
@@ -147,6 +208,37 @@ async def preview_project(project_id: str, request: Request) -> HTMLResponse:
     )
 
 
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    runtime = claude_runtime_status()
+    return {
+        "ok": True,
+        "agent": "Claude Code",
+        "provider": "Zhipu GLM Coding Plan",
+        "model": runtime["model"],
+        "resolved_model": runtime["resolved_model"],
+        "configured": runtime["configured"],
+        "persistent": runtime["persistent_runtime"],
+    }
+
+
+@app.post("/api/projects/new")
+async def new_project() -> dict[str, str]:
+    """Issue a fresh project id without creating files or loading old work."""
+    return {"project_id": f"studio-{uuid.uuid4().hex[:12]}"}
+
+
+@app.get("/api/projects/{project_id}/preview", response_class=HTMLResponse)
+async def preview_project(project_id: str, request: Request) -> HTMLResponse:
+    try:
+        safe_id = validate_project_id(project_id)
+        html = read_project_file(safe_id, "index.html")
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="作品还没有生成") from exc
+
+    return project_html_response(html, request)
+
+
 @app.get("/p/{project_id}", response_class=RedirectResponse)
 async def open_project(project_id: str) -> RedirectResponse:
     try:
@@ -159,6 +251,157 @@ async def open_project(project_id: str) -> RedirectResponse:
         status_code=307,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/projects/{project_id}/files")
+async def project_files(project_id: str) -> dict[str, Any]:
+    try:
+        safe_id = validate_project_id(project_id)
+        files = read_project(safe_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    items = [
+        {
+            "name": filename,
+            "size": len(content.encode("utf-8")),
+        }
+        for filename, content in files.items()
+    ]
+    return {
+        "project_id": safe_id,
+        "files": items,
+        "preview_ready": all(
+            name in files
+            for name in ("index.html", "style.css", "script.js")
+        ),
+    }
+
+
+@app.get("/api/projects/{project_id}/latency")
+async def project_latency(project_id: str, limit: int = 100) -> dict[str, Any]:
+    """Return recent click-to-disk measurements and a per-step summary."""
+    try:
+        safe_id = validate_project_id(project_id)
+        records = read_latency_records(safe_id, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "project_id": safe_id,
+        "records": records,
+        "summary": summarize_latency(records),
+    }
+
+
+@app.get("/api/projects/{project_id}/activity")
+async def project_activity(
+    project_id: str,
+    activity_id: str | None = None,
+) -> dict[str, Any]:
+    try:
+        safe_id = validate_project_id(project_id)
+        activity = read_activity(safe_id, activity_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"project_id": safe_id, "activity": activity}
+
+
+@app.get("/api/projects/{project_id}/versions")
+async def project_versions(project_id: str) -> dict[str, Any]:
+    try:
+        safe_id = validate_project_id(project_id)
+        versions = list_versions(safe_id)
+        revision = read_revision(safe_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "project_id": safe_id,
+        "versions": versions,
+        "revision": revision,
+    }
+
+
+@app.get(
+    "/api/projects/{project_id}/versions/{version_id}/preview",
+    response_class=HTMLResponse,
+)
+async def preview_project_version(
+    project_id: str,
+    version_id: str,
+    request: Request,
+) -> HTMLResponse:
+    try:
+        html = read_version_file(project_id, version_id, "index.html")
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="历史版本不存在") from exc
+    return project_html_response(html, request)
+
+
+@app.get("/api/projects/{project_id}/versions/{version_id}/{filename}")
+async def project_version_asset(
+    project_id: str,
+    version_id: str,
+    filename: str,
+) -> PlainTextResponse:
+    media_types = {
+        "style.css": "text/css",
+        "script.js": "text/javascript",
+        "index.html": "text/plain",
+    }
+    if filename not in media_types:
+        raise HTTPException(status_code=404, detail="历史文件不存在")
+    try:
+        content = read_version_file(project_id, version_id, filename)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="历史文件不存在") from exc
+    return PlainTextResponse(
+        content,
+        media_type=media_types[filename],
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.post("/api/workflow/finalize")
+async def finalize_workflow(payload: FinalizeVersionRequest) -> dict[str, Any]:
+    activity_id = ""
+    try:
+        safe_id = validate_project_id(payload.project_id)
+        activity_id = begin_activity(safe_id, "finalize", "preview", "归档正式版本")
+        await wait_for_project_worker(safe_id, activity_id)
+        append_activity_event(safe_id, activity_id, "validate_site", "正在检查三个网站文件")
+        append_activity_event(safe_id, activity_id, "hash_site", "正在计算当前版本文件指纹")
+        append_activity_event(safe_id, activity_id, "archive_version", "正在原子归档当前版本")
+        manifest, created = finalize_current_version(
+            safe_id,
+            payload.message,
+            payload.summary,
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        if activity_id:
+            append_activity_event(
+                safe_id,
+                activity_id,
+                "finalize_error",
+                "版本归档失败",
+                str(exc),
+                state="error",
+            )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    append_activity_event(
+        safe_id,
+        activity_id,
+        "version_ready",
+        f"{manifest['version_id']} 已归档，可以打开",
+        state="completed",
+    )
+    return {
+        "project_id": safe_id,
+        "version": manifest,
+        "created": created,
+        "versions": list_versions(safe_id),
+        "preview_url": f"/api/projects/{safe_id}/versions/{manifest['version_id']}/preview",
+        "activity_id": activity_id,
+    }
 
 
 @app.get("/api/projects/{project_id}/{filename}")
@@ -203,26 +446,164 @@ async def project_source(project_id: str, filename: str) -> PlainTextResponse:
 async def workflow_plan(
     message: str = Form(...),
     project_id: str = Form(...),
+    mode: str = Form("create"),
+    client_started_at_ms: float | None = Form(None),
     files: list[UploadFile] = File(default=[]),
 ) -> dict[str, Any]:
+    received_at_ms = now_ms()
+    started_at_ms, start_source = valid_start_ms(client_started_at_ms, received_at_ms)
     try:
         safe_project_id = validate_project_id(project_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    activity_id = begin_activity(
+        safe_project_id,
+        "review" if mode == "revise" else "plan",
+        "review" if mode == "revise" else "plan",
+        "审阅修改需求" if mode == "revise" else "分析作品需求",
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "validate_request",
+        "正在校验项目和 Prompt",
+    )
+
     attachments: list[dict[str, Any]] = []
     try:
         for file in files[:5]:
             attachments.append(await save_file(file))
+        if attachments:
+            append_activity_event(
+                safe_project_id,
+                activity_id,
+                "attachments_ready",
+                f"已登记 {len(attachments)} 个材料文件",
+            )
     except (ValueError, OSError) as exc:
+        append_activity_event(
+            safe_project_id,
+            activity_id,
+            "attachment_error",
+            "材料处理失败",
+            str(exc),
+            state="error",
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    plan = await create_plan(message.strip(), [], attachments)
+    if mode not in {"create", "revise"}:
+        raise HTTPException(status_code=400, detail="未知的规划模式")
+    existing_files = read_project(safe_project_id) if mode == "revise" else {}
+    if mode == "revise" and not existing_files:
+        raise HTTPException(status_code=409, detail="当前项目还没有可修改的文件")
+    revision = None
+    if mode == "revise":
+        append_activity_event(
+            safe_project_id,
+            activity_id,
+            "revision_lock",
+            "正在确认当前正式版本",
+        )
+        revision = begin_revision(safe_project_id, message)
+        append_activity_event(
+            safe_project_id,
+            activity_id,
+            "draft_ready",
+            f"已建立 {revision['draft_version']} 修改草稿",
+            f"基于 {revision['base_version']}",
+        )
+
+    step_name = "review" if mode == "revise" else "plan"
+    try:
+        plan = await create_plan(
+            safe_project_id,
+            message.strip(),
+            [],
+            attachments,
+            existing_files,
+            activity_id,
+        )
+        result_path = project_directory(safe_project_id) / ".kid-vibe" / (
+            "review.json" if mode == "revise" else "plan.json"
+        )
+        landed_at_ms = result_path.stat().st_mtime_ns / 1_000_000
+    except (OSError, RuntimeError, json.JSONDecodeError) as exc:
+        finished_at_ms = now_ms()
+        record_latency(
+            safe_project_id,
+            {
+                "event": "workflow_plan",
+                "step": step_name,
+                "mode": mode,
+                "status": "error",
+                "start_source": start_source,
+                "started_at": iso_from_ms(started_at_ms),
+                "api_received_at": iso_from_ms(received_at_ms),
+                "finished_at": iso_from_ms(finished_at_ms),
+                "to_disk_ms": None,
+                "total_ms": round(max(0, finished_at_ms - started_at_ms), 2),
+                "message_chars": len(message.strip()),
+                "error": str(exc)[:500],
+            },
+        )
+        append_activity_event(
+            safe_project_id,
+            activity_id,
+            "plan_error",
+            "规划任务失败",
+            str(exc),
+            state="error",
+        )
+        raise
+    finished_at_ms = now_ms()
+    record_latency(
+        safe_project_id,
+        {
+            "event": "workflow_plan",
+            "step": step_name,
+            "mode": mode,
+            "status": "success",
+            "start_source": start_source,
+            "started_at": iso_from_ms(started_at_ms),
+            "api_received_at": iso_from_ms(received_at_ms),
+            "disk_landed_at": iso_from_ms(landed_at_ms),
+            "finished_at": iso_from_ms(finished_at_ms),
+            "to_disk_ms": round(max(0, landed_at_ms - started_at_ms), 2),
+            "backend_to_disk_ms": round(max(0, landed_at_ms - received_at_ms), 2),
+            "total_ms": round(max(0, finished_at_ms - started_at_ms), 2),
+            "message_chars": len(message.strip()),
+            **plan.runtime_metrics,
+        },
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "plan_landed",
+        "修改问卷已落盘" if mode == "revise" else "创作计划已落盘",
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "plan_validated",
+        "已校验四个固定节点",
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "response_ready",
+        "规划结果已返回页面",
+        state="completed",
+    )
     return {
         "project_id": safe_project_id,
         "message": message.strip(),
+        "mode": mode,
+        "existing_files": list(existing_files),
         "plan": plan.model_dump(),
         "attachments": attachments,
+        "revision": revision,
+        "activity_id": activity_id,
     }
 
 
@@ -245,6 +626,7 @@ async def workflow_generate(
                 },
             )
             site = await generate_site(
+                safe_project_id,
                 payload.message.strip(),
                 payload.history,
                 payload.attachments,
@@ -288,10 +670,28 @@ async def workflow_generate(
 @app.post("/api/workflow/step")
 async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
     """Generate and persist one file when the child runs one visible node."""
+    received_at_ms = now_ms()
+    started_at_ms, start_source = valid_start_ms(
+        payload.client_started_at_ms,
+        received_at_ms,
+    )
     try:
         safe_project_id = validate_project_id(payload.project_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    activity_id = begin_activity(
+        safe_project_id,
+        "file_step",
+        payload.step.output,
+        f"生成 {payload.step.output}",
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "validate_dependencies",
+        "正在检查前置文件和节点依赖",
+    )
 
     if payload.step.output == "preview":
         raise HTTPException(status_code=400, detail="预览节点不会写代码文件")
@@ -309,23 +709,94 @@ async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
             detail=f"请先运行前面的节点：{'、'.join(missing)}",
         )
 
+    operation = "update" if payload.step.output in existing_files else "create"
+    target_path = project_directory(safe_project_id) / payload.step.output
     try:
         generated = await generate_file(
+            safe_project_id,
             payload.message.strip(),
             payload.attachments,
             payload.plan,
             payload.step,
             existing_files,
+            activity_id,
         )
+        append_activity_event(
+            safe_project_id,
+            activity_id,
+            "validate_output",
+            f"正在读取并检查 {payload.step.output}",
+        )
+        landed_at_ms = target_path.stat().st_mtime_ns / 1_000_000
         written = write_project_file(
             safe_project_id,
             payload.step.output,
             generated.content,
         )
     except (ValueError, OSError, RuntimeError, json.JSONDecodeError) as exc:
+        finished_at_ms = now_ms()
+        record_latency(
+            safe_project_id,
+            {
+                "event": "workflow_step",
+                "step": payload.step.output,
+                "operation": operation,
+                "status": "error",
+                "start_source": start_source,
+                "started_at": iso_from_ms(started_at_ms),
+                "api_received_at": iso_from_ms(received_at_ms),
+                "finished_at": iso_from_ms(finished_at_ms),
+                "to_disk_ms": None,
+                "total_ms": round(max(0, finished_at_ms - started_at_ms), 2),
+                "message_chars": len(payload.message.strip()),
+                "error": str(exc)[:500],
+            },
+        )
+        append_activity_event(
+            safe_project_id,
+            activity_id,
+            "step_error",
+            f"{payload.step.output} 执行失败",
+            str(exc),
+            state="error",
+        )
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     final_files = read_project(safe_project_id)
+    finished_at_ms = now_ms()
+    record_latency(
+        safe_project_id,
+        {
+            "event": "workflow_step",
+            "step": payload.step.output,
+            "operation": operation,
+            "status": "success",
+            "start_source": start_source,
+            "started_at": iso_from_ms(started_at_ms),
+            "api_received_at": iso_from_ms(received_at_ms),
+            "disk_landed_at": iso_from_ms(landed_at_ms),
+            "finished_at": iso_from_ms(finished_at_ms),
+            "to_disk_ms": round(max(0, landed_at_ms - started_at_ms), 2),
+            "backend_to_disk_ms": round(max(0, landed_at_ms - received_at_ms), 2),
+            "total_ms": round(max(0, finished_at_ms - started_at_ms), 2),
+            "message_chars": len(payload.message.strip()),
+            "file_size": written["size"],
+            **generated.runtime_metrics,
+        },
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "source_ready",
+        f"{payload.step.output} 已通过基础检查",
+    )
+    append_activity_event(
+        safe_project_id,
+        activity_id,
+        "response_ready",
+        "文件已返回页面，Agent 将在后台完成收尾",
+        state="landed" if generated.runtime_metrics.get("early_return") else "completed",
+    )
     return {
         "summary": generated.summary.strip(),
         "file": {
@@ -333,6 +804,8 @@ async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
             "content": generated.content,
         },
         "preview_ready": all(name in final_files for name in ("index.html", "style.css", "script.js")),
+        "activity_id": activity_id,
+        "agent_finalizing": bool(generated.runtime_metrics.get("early_return")),
     }
 
 
@@ -366,7 +839,12 @@ async def chat(
                 yield sse({"type": "attachments", "items": attachments})
 
             yield sse({"type": "status", "content": "小搭正在想一个好计划…"})
-            plan = await create_plan(message.strip(), parsed_history, attachments)
+            plan = await create_plan(
+                safe_project_id,
+                message.strip(),
+                parsed_history,
+                attachments,
+            )
             yield sse(
                 {
                     "type": "plan",
@@ -383,6 +861,7 @@ async def chat(
                 },
             )
             site = await generate_site(
+                safe_project_id,
                 message.strip(),
                 parsed_history,
                 attachments,

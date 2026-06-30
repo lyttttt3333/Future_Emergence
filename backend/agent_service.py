@@ -1,4 +1,4 @@
-"""AgentScope + DeepSeek integration for the web chat shell."""
+"""Claude Code CLI harness backed by the user's configured GLM model."""
 
 from __future__ import annotations
 
@@ -7,12 +7,25 @@ import ast
 import json
 import os
 import re
+import shlex
+import shutil
+import sys
+import time
 from typing import Any, Literal
 
-import agentscope
-from agentscope.agents import DialogAgent
-from agentscope.message import Msg
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+
+from .claude_config import configured_model_alias, resolved_model_name
+from .project_store import MAX_FILE_CHARS, project_directory, read_project_file
+from .workspace_protocol import (
+    append_activity_event,
+    create_job,
+    ensure_workspace_protocol,
+    read_json,
+    restore_unexpected_site_changes,
+    save_request,
+    snapshot_site_files,
+)
 
 
 SYSTEM_PROMPT = """
@@ -28,11 +41,16 @@ class PlanStep(BaseModel):
     title: str = Field(description="不超过 12 个汉字的步骤标题")
     detail: str = Field(description="不超过 24 个汉字的儿童友好说明")
     output: Literal["index.html", "style.css", "script.js", "preview"]
+    needs_change: bool = Field(
+        default=True,
+        description="修改模式下审阅该文件后，是否确实需要改动",
+    )
 
 
 class CreationPlan(BaseModel):
     summary: str = Field(description="一句话复述孩子想做的作品")
     steps: list[PlanStep] = Field(min_length=4, max_length=4)
+    runtime_metrics: dict[str, Any] = Field(default_factory=dict, exclude=True)
 
 
 class HistoryMessage(BaseModel):
@@ -54,65 +72,260 @@ class GeneratedSite(BaseModel):
 class GeneratedFile(BaseModel):
     summary: str = Field(min_length=4, max_length=180)
     content: str = Field(min_length=1, max_length=60_000)
+    runtime_metrics: dict[str, Any] = Field(default_factory=dict, exclude=True)
 
 
-_runtime_signature: tuple[str, str, str] | None = None
+class GeneratedFileFormatError(RuntimeError):
+    """The model response could not be decoded into one complete file."""
 
 
-def _settings() -> tuple[str, str, str]:
-    api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-    if not api_key or api_key.startswith("请替换"):
-        raise RuntimeError("尚未配置 DEEPSEEK_API_KEY，请先填写 backend/.env")
-    return (
-        api_key,
-        os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/"),
-        os.getenv("DEEPSEEK_MODEL", "deepseek-v4-flash"),
+def claude_runtime_status() -> dict[str, Any]:
+    """Return non-secret information about the local Claude Code harness."""
+    command = os.getenv("CLAUDE_CLI", "claude").strip() or "claude"
+    resolved = shutil.which(command)
+    return {
+        "configured": bool(resolved),
+        "command": resolved or command,
+        "model": configured_model_alias(),
+        "resolved_model": resolved_model_name(),
+        "persistent_runtime": bool(shutil.which("tmux")),
+    }
+
+
+def _write_runtime_json(path: Any, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
+    temporary.replace(path)
 
 
-def _ensure_agentscope_runtime() -> None:
-    """Initialize AgentScope's stable PyPI runtime once for DialogAgent."""
-    global _runtime_signature
-    signature = _settings()
-    if _runtime_signature == signature:
-        return
-
-    api_key, base_url, model_name = signature
-    agentscope.init(
-        model_configs=[
-            {
-                "config_name": "deepseek_planner",
-                "model_type": "openai_chat",
-                "model_name": model_name,
-                "api_key": api_key,
-                "client_args": {"base_url": base_url},
-                "stream": False,
-                "generate_args": {
-                    "temperature": 0.25,
-                    "max_tokens": 1800,
-                    "response_format": {"type": "json_object"},
-                },
-            },
-            {
-                "config_name": "deepseek_coder",
-                "model_type": "openai_chat",
-                "model_name": model_name,
-                "api_key": api_key,
-                "client_args": {"base_url": base_url},
-                "stream": False,
-                "generate_args": {
-                    "temperature": 0.35,
-                    "max_tokens": 6000,
-                    "response_format": {"type": "json_object"},
-                },
-            },
-        ],
-        project="kid-vibe-frame",
-        disable_saving=True,
-        use_monitor=False,
-        logger_level="ERROR",
+async def _tmux(*args: str) -> tuple[int, str]:
+    process = await asyncio.create_subprocess_exec(
+        shutil.which("tmux") or "tmux",
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
     )
-    _runtime_signature = signature
+    stdout, _ = await process.communicate()
+    return process.returncode or 0, stdout.decode("utf-8", errors="replace")
+
+
+def _worker_session_name(project_id: str) -> str:
+    return f"kid-vibe-{project_id[-32:]}"
+
+
+async def _ensure_tmux_worker(project_id: str) -> str:
+    if not shutil.which("tmux"):
+        raise RuntimeError("没有找到 tmux，请先运行 brew install tmux")
+    session = _worker_session_name(project_id)
+    protocol = ensure_workspace_protocol(project_id)
+    status_file = protocol / "runtime" / "status.json"
+    code, _ = await _tmux("has-session", "-t", session)
+    if code == 0 and status_file.is_file():
+        worker_status = read_json(status_file)
+        model_changed = (
+            worker_status.get("model") != configured_model_alias()
+            or worker_status.get("resolved_model") != resolved_model_name()
+        )
+        queue_dir = protocol / "runtime" / "queue"
+        worker_busy = queue_dir.is_dir() and any(queue_dir.glob("*.json"))
+        if model_changed and not worker_busy:
+            await _tmux("kill-session", "-t", session)
+            code = 1
+    if code != 0:
+        status_file.unlink(missing_ok=True)
+        root = project_directory(project_id).parents[2]
+        command = shlex.join(
+            [
+                shutil.which("env") or "/usr/bin/env",
+                f"CLAUDE_MODEL={configured_model_alias()}",
+                sys.executable,
+                "-m",
+                "backend.claude_worker",
+                "--project-id",
+                project_id,
+            ],
+        )
+        code, output = await _tmux(
+            "new-session",
+            "-d",
+            "-s",
+            session,
+            "-c",
+            str(root),
+            command,
+        )
+        if code != 0:
+            raise RuntimeError(f"无法启动 Claude tmux worker：{output[-500:]}")
+
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if status_file.is_file():
+            status = read_json(status_file)
+            if status.get("ready"):
+                return session
+        await asyncio.sleep(0.15)
+    raise RuntimeError("Claude tmux worker 启动超时")
+
+
+async def _run_claude_job(
+    project_id: str,
+    job_path: Any,
+    max_turns: int | None = None,
+    return_on_target: bool = False,
+) -> dict[str, Any]:
+    """Queue a job for the project's persistent Claude stream process."""
+    status = claude_runtime_status()
+    if not status["configured"]:
+        raise RuntimeError("没有找到 Claude Code，请先运行 npm install -g @anthropic-ai/claude-code")
+
+    project = project_directory(project_id)
+    try:
+        relative_job = job_path.resolve().relative_to(project.resolve())
+    except ValueError as exc:
+        raise RuntimeError("Claude Code 任务文件不在当前项目中") from exc
+
+    session = await _ensure_tmux_worker(project_id)
+    protocol = ensure_workspace_protocol(project_id)
+    job = read_json(job_path)
+    job_id = str(job["job_id"])
+    activity_id = str(job.get("activity_id") or "")
+    target_file = str(job.get("target_file") or "")
+    target_path = project / target_file if target_file else None
+    initial_target_mtime = (
+        target_path.stat().st_mtime_ns
+        if target_path is not None and target_path.is_file()
+        else None
+    )
+    queue = protocol / "runtime" / "queue" / f"{job_id}.json"
+    completed = protocol / "runtime" / "completed" / f"{job_id}.json"
+    completed.unlink(missing_ok=True)
+    queued_at_ms = time.time_ns() // 1_000_000
+    wait_started_ns = time.perf_counter_ns()
+    _write_runtime_json(
+        queue,
+        {
+            "job_id": job_id,
+            "job_file": relative_job.as_posix(),
+            "max_turns": max_turns or int(os.getenv("CLAUDE_MAX_TURNS", "100")),
+            "queued_at_ms": queued_at_ms,
+            "activity_id": activity_id,
+        },
+    )
+    if activity_id:
+        append_activity_event(
+            project_id,
+            activity_id,
+            "queued",
+            "任务已进入 Claude 队列",
+        )
+    timeout = max(30, int(os.getenv("CLAUDE_TIMEOUT_SECONDS", "300")))
+    deadline = time.monotonic() + timeout
+    stable_signature: tuple[int, int] | None = None
+    stable_since = 0.0
+    while time.monotonic() < deadline:
+        if completed.is_file():
+            result = read_json(completed)
+            result["job_id"] = job_id
+            harness_wait_ms = round(
+                (time.perf_counter_ns() - wait_started_ns) / 1_000_000,
+                2,
+            )
+            result["harness_wait_ms"] = harness_wait_ms
+            if not isinstance(result.get("queue_wait_ms"), (int, float)):
+                agent_duration_ms = result.get("duration_ms")
+                result["queue_wait_ms"] = (
+                    round(max(0, harness_wait_ms - float(agent_duration_ms)), 2)
+                    if isinstance(agent_duration_ms, (int, float))
+                    else None
+                )
+                result["worker_elapsed_ms"] = agent_duration_ms
+                result["timing_source"] = "harness_estimate"
+            else:
+                result["timing_source"] = "worker_clock"
+            if result.get("success"):
+                return result
+            result_file = project / str(job.get("result_file", ""))
+            target_file = project / str(job.get("target_file", "")) if job.get("target_file") else None
+            if target_file is not None and target_file.is_file():
+                return result
+            if target_file is None and result_file.is_file():
+                return result
+            errors = "；".join(str(item) for item in result.get("errors", []))
+            raise RuntimeError(f"Claude Code 执行失败：{errors or result.get('result') or '未知错误'}")
+        if return_on_target and target_path is not None and target_path.is_file():
+            target_stat = target_path.stat()
+            changed = initial_target_mtime is None or target_stat.st_mtime_ns != initial_target_mtime
+            if changed and target_stat.st_size > 0:
+                signature = (target_stat.st_mtime_ns, target_stat.st_size)
+                if signature != stable_signature:
+                    stable_signature = signature
+                    stable_since = time.monotonic()
+                    if activity_id:
+                        append_activity_event(
+                            project_id,
+                            activity_id,
+                            "file_change_detected",
+                            f"检测到 {target_file} 已写入",
+                            f"{target_stat.st_size} bytes",
+                        )
+                elif time.monotonic() - stable_since >= 0.5:
+                    if activity_id:
+                        append_activity_event(
+                            project_id,
+                            activity_id,
+                            "file_landed",
+                            f"{target_file} 已稳定落盘",
+                            state="landed",
+                        )
+                    return {
+                        "job_id": job_id,
+                        "early_return": True,
+                        "harness_wait_ms": round(
+                            (time.perf_counter_ns() - wait_started_ns) / 1_000_000,
+                            2,
+                        ),
+                        "timing_source": "file_watcher",
+                    }
+        code, _ = await _tmux("has-session", "-t", session)
+        if code != 0:
+            session = await _ensure_tmux_worker(project_id)
+        await asyncio.sleep(0.2)
+
+    await _tmux("kill-session", "-t", session)
+    raise RuntimeError(f"Claude Code 超过 {timeout} 秒没有完成")
+
+
+def _aggregate_runtime_metrics(
+    runs: list[dict[str, Any]],
+    attempt_count: int,
+) -> dict[str, Any]:
+    """Normalize one or more Claude attempts for the HTTP latency record."""
+
+    def total(key: str) -> float | None:
+        values = [
+            float(run[key])
+            for run in runs
+            if isinstance(run.get(key), (int, float))
+        ]
+        return round(sum(values), 2) if values else None
+
+    latest = runs[-1] if runs else {}
+    return {
+        "job_id": latest.get("job_id"),
+        "session_id": latest.get("session_id"),
+        "attempt_count": attempt_count,
+        "queue_wait_ms": total("queue_wait_ms"),
+        "worker_elapsed_ms": total("worker_elapsed_ms"),
+        "agent_duration_ms": total("duration_ms"),
+        "harness_wait_ms": total("harness_wait_ms"),
+        "agent_turns": total("num_turns"),
+        "timing_source": latest.get("timing_source"),
+        "early_return": bool(latest.get("early_return")),
+    }
 
 
 def _attachment_hint(attachments: list[dict[str, Any]]) -> str:
@@ -135,9 +348,39 @@ def _conversation_hint(history: list[HistoryMessage]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-def _fallback_plan(message: str) -> CreationPlan:
+def _fallback_plan(message: str, revision: bool = False) -> CreationPlan:
     subject = message.strip()[:28] or "这个新点子"
     is_game = any(word in message for word in ("游戏", "闯关", "得分", "角色"))
+    if revision:
+        return CreationPlan(
+            summary=f"针对“{subject}”规划本次修改，并保留作品原有内容",
+            steps=[
+                PlanStep(
+                    title="调整页面内容",
+                    detail=f"检查结构并落实“{subject[:16]}”",
+                    output="index.html",
+                    needs_change=True,
+                ),
+                PlanStep(
+                    title="同步视觉样式",
+                    detail="配合结构变化更新布局、颜色和状态",
+                    output="style.css",
+                    needs_change=True,
+                ),
+                PlanStep(
+                    title="更新互动逻辑",
+                    detail="修改相关操作并保持原有功能可用",
+                    output="script.js",
+                    needs_change=True,
+                ),
+                PlanStep(
+                    title="回归检查修改",
+                    detail="重新组合三个文件并检查修改结果",
+                    output="preview",
+                    needs_change=True,
+                ),
+            ],
+        )
     return CreationPlan(
         summary=f"一起把“{subject}”变成一个清楚的作品",
         steps=[
@@ -165,7 +408,7 @@ def _fallback_plan(message: str) -> CreationPlan:
     )
 
 
-def _parse_plan(text: Any, message: str) -> CreationPlan:
+def _parse_plan(text: Any, message: str, revision: bool = False) -> CreationPlan:
     try:
         if isinstance(text, dict):
             payload = text
@@ -179,7 +422,7 @@ def _parse_plan(text: Any, message: str) -> CreationPlan:
                 payload = ast.literal_eval(candidate)
 
         expected = ["index.html", "style.css", "script.js", "preview"]
-        fallback = _fallback_plan(message)
+        fallback = _fallback_plan(message, revision)
         raw_steps = payload.get("steps", []) if isinstance(payload, dict) else []
         normalized = []
         for index, output in enumerate(expected):
@@ -201,6 +444,11 @@ def _parse_plan(text: Any, message: str) -> CreationPlan:
                     title=str(source.get("title") or fallback.steps[index].title)[:30],
                     detail=str(source.get("detail") or fallback.steps[index].detail)[:80],
                     output=output,
+                    needs_change=(
+                        True
+                        if not revision or output == "preview"
+                        else source.get("needs_change", True) is True
+                    ),
                 ),
             )
         summary = (
@@ -210,50 +458,95 @@ def _parse_plan(text: Any, message: str) -> CreationPlan:
         )
         return CreationPlan(summary=summary, steps=normalized)
     except (json.JSONDecodeError, ValueError, AttributeError, SyntaxError, TypeError):
-        return _fallback_plan(message)
+        return _fallback_plan(message, revision)
 
 
 async def create_plan(
+    project_id: str,
     message: str,
     history: list[HistoryMessage],
     attachments: list[dict[str, Any]],
+    existing_files: dict[str, str] | None = None,
+    activity_id: str = "",
 ) -> CreationPlan:
-    """Use an AgentScope DialogAgent to produce a structured creation plan."""
-    _ensure_agentscope_runtime()
-    planner = DialogAgent(
-        name="小搭规划师",
-        sys_prompt=(
-            SYSTEM_PROMPT
-            + "\n你现在只负责把需求拆成四个可执行的网页构建节点。"
-            + '\n严格返回：{"summary":"一句话",'
-            + '"steps":[{"title":"步骤名","detail":"简短说明","output":"index.html"}]}。'
-            + "steps 必须正好四项，output 必须依次是 index.html、style.css、script.js、preview。"
-            + "标题和说明要结合孩子的具体作品，不要添加 Markdown。"
-        ),
-        model_config_name="deepseek_planner",
-        use_memory=False,
+    """Ask Claude Code to fill a durable plan/review questionnaire on disk."""
+    current_files = existing_files or {}
+    revision = bool(current_files)
+    ensure_workspace_protocol(project_id)
+    save_request(
+        project_id,
+        {
+            "activity_id": activity_id,
+            "mode": "revise" if revision else "create",
+            "message": message,
+            "history": [item.model_dump() for item in history[-8:]],
+            "attachments": [item.get("original_name", "材料") for item in attachments],
+            "existing_files": list(current_files),
+        },
     )
-    prompt = (
-        _conversation_hint(history)
-        + f"孩子的新想法：{message}"
-        + _attachment_hint(attachments)
+    template = ".kid-vibe/templates/review.template.json" if revision else ".kid-vibe/templates/plan.template.json"
+    result_relative = ".kid-vibe/review.json" if revision else ".kid-vibe/plan.json"
+    before = snapshot_site_files(project_id)
+    job, result = create_job(
+        project_id,
+        "review" if revision else "plan",
+        {
+            "request_file": ".kid-vibe/request.json",
+            "template_file": template,
+            "allowed_write_files": [result_relative],
+            "instructions": [
+                "读取 request_file。修改模式下先读取现有 index.html、style.css、script.js。",
+                "复制 template_file 的字段和四个固定 output，不得增删步骤。",
+                "填写简短中文 title、detail 和 summary。",
+                "创建模式 needs_change 全部为 true。",
+                "修改模式逐文件判断 needs_change；不要为了凑步骤全部写 true，preview 固定为 true。",
+                f"把完整且合法的 JSON 写入 {result_relative}，不要修改任何网站代码。",
+            ],
+        },
+        result_relative,
     )
+    result.unlink(missing_ok=True)
+    last_error: Exception | None = None
+    runs: list[dict[str, Any]] = []
+    attempt_count = 0
+    for attempt in range(2):
+        attempt_count += 1
+        try:
+            runs.append(await _run_claude_job(project_id, job, max_turns=100))
+            last_error = None
+        except Exception as exc:
+            last_error = exc
+        finally:
+            restore_unexpected_site_changes(project_id, before, set())
+        if result.is_file():
+            break
+        if attempt == 1:
+            raise last_error or RuntimeError("Claude Code 没有填写规划问卷")
+    if not result.is_file():
+        raise RuntimeError("Claude Code 没有填写规划问卷")
+    plan = _parse_plan(read_json(result), message, revision)
+    return plan.model_copy(
+        update={"runtime_metrics": _aggregate_runtime_metrics(runs, attempt_count)},
+    )
+
+
+def _parse_generated_file(value: Any, filename: str) -> GeneratedFile:
     try:
-        response = await asyncio.to_thread(
-            planner,
-            Msg(name="孩子", role="user", content=prompt),
-        )
-        return _parse_plan(response.content, message)
-    except Exception:
-        # Some compatible endpoints do not implement JSON mode. The chat can
-        # still continue with a deterministic plan instead of failing here.
-        return _parse_plan("", message)
+        if isinstance(value, dict):
+            payload = value
+        else:
+            text = str(value).strip()
+            if text.startswith("```"):
+                text = re.sub(r"^```(?:json)?\s*", "", text, count=1)
+                text = re.sub(r"\s*```$", "", text, count=1)
+            match = re.search(r"\{.*\}", text, re.DOTALL)
+            payload = json.loads(match.group(0) if match else text)
+        generated = GeneratedFile.model_validate(payload)
+    except (json.JSONDecodeError, ValidationError, TypeError, AttributeError) as exc:
+        raise GeneratedFileFormatError(
+            f"{filename} 的模型返回格式不完整",
+        ) from exc
 
-
-def _parse_generated_file(text: str, filename: str) -> GeneratedFile:
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    payload = json.loads(match.group(0) if match else text)
-    generated = GeneratedFile.model_validate(payload)
     content = generated.content.strip()
 
     if filename == "index.html":
@@ -276,69 +569,98 @@ def _parse_generated_file(text: str, filename: str) -> GeneratedFile:
 
 
 async def generate_file(
+    project_id: str,
     message: str,
     attachments: list[dict[str, Any]],
     plan: CreationPlan,
     step: PlanStep,
     existing_files: dict[str, str],
+    activity_id: str = "",
 ) -> GeneratedFile:
-    """Generate exactly one allowlisted file for a visible workflow node."""
+    """Let Claude Code edit one target file and report through a small result form."""
     if step.output == "preview":
         raise ValueError("预览节点不生成代码文件")
+    if not step.needs_change:
+        raise ValueError(f"审阅结论是 {step.output} 无需修改")
 
-    _ensure_agentscope_runtime()
     filename = step.output
-    file_rules = {
+    ensure_workspace_protocol(project_id)
+    before = snapshot_site_files(project_id)
+    target_rule = {
         "index.html": (
-            "只生成完整 HTML。必须引用相对路径 style.css 和 script.js，"
-            "包含清楚的页面区域和适合后续交互使用的 id 或 class。"
+            "只写语义化 HTML 结构，不写内联 <style> 或游戏 JavaScript；"
+            "必须用相对路径引用 style.css 和 script.js。"
         ),
-        "style.css": (
-            "只生成完整 CSS。要根据现有 HTML 选择器完成布局、角色造型、"
-            "状态反馈和适合儿童的清晰视觉。"
-        ),
-        "script.js": (
-            "只生成完整 JavaScript。要根据现有 HTML 和 CSS 加入可操作的互动、"
-            "状态变化与必要的键盘或指针事件。"
-        ),
+        "style.css": "只写完整 CSS；根据现有 HTML 选择器设计画面，不修改 HTML 或 JavaScript。",
+        "script.js": "只写完整原生 JavaScript；根据现有 HTML/CSS 实现互动，不修改其他文件。",
     }[filename]
-    agent = DialogAgent(
-        name=f"小搭 {filename} 节点",
-        sys_prompt=(
-            SYSTEM_PROMPT
-            + f"\n你现在只负责工作流中的 {filename} 节点。"
-            + "只使用原生 HTML、CSS、JavaScript，不使用外部网址、CDN、网络请求或第三方资源。"
-            + file_rules
-            + '\n严格只返回 JSON：{"summary":"本节点完成说明","content":"完整文件内容"}。'
-            + "不要返回其他文件，不要添加 Markdown 代码围栏。"
-        ),
-        model_config_name="deepseek_coder",
-        use_memory=False,
+    job, result = create_job(
+        project_id,
+        "update_file" if filename in existing_files else "create_file",
+        {
+            "activity_id": activity_id,
+            "request": message,
+            "plan": plan.model_dump(),
+            "step": step.model_dump(),
+            "attachments": [item.get("original_name", "材料") for item in attachments],
+            "target_file": filename,
+            "allowed_write_files": [filename],
+            "instructions": [
+                "读取当前目录中已经存在的网站文件，理解后再动手。",
+                f"只创建或修改 {filename}；与本步无关的已有内容必须保留。",
+                target_rule,
+                "只使用原生 HTML、CSS、JavaScript，不使用外部网址、CDN、网络请求或第三方资源。",
+                "index.html 必须引用相对路径 style.css 和 script.js。",
+                "先完成读取和分析，再一次性把最终完整代码写入 target_file。",
+                "写入 target_file 后不得再次调用工具，只用一句中文说明完成状态。",
+            ],
+        },
+        None,
     )
-
-    plan_text = "；".join(
-        f"{item.title}（{item.output}）：{item.detail}"
-        for item in plan.steps
-    )
-    context = []
-    for current_name in ("index.html", "style.css", "script.js"):
-        if current_name in existing_files:
-            context.append(
-                f"\n--- 已落盘 {current_name} ---\n"
-                + existing_files[current_name][:18_000],
+    last_error: Exception | None = None
+    runs: list[dict[str, Any]] = []
+    attempt_count = 0
+    target_path = project_directory(project_id) / filename
+    for attempt in range(2):
+        attempt_count += 1
+        try:
+            runs.append(
+                await _run_claude_job(
+                    project_id,
+                    job,
+                    max_turns=100,
+                    return_on_target=True,
+                ),
             )
-    prompt = (
-        f"孩子的作品需求：{message}"
-        + _attachment_hint(attachments)
-        + f"\n完整构建路线：{plan_text}。"
-        + f"\n当前节点：{step.title}。要求：{step.detail}。"
-        + ("\n可以参考这些已经落盘的文件：" + "".join(context) if context else "")
+            last_error = None
+        except Exception as exc:
+            last_error = exc
+        if target_path.is_file():
+            break
+        if attempt == 1:
+            restore_unexpected_site_changes(project_id, before, set())
+            raise last_error or RuntimeError(f"Claude Code 没有写入 {filename}")
+    if not runs or not runs[-1].get("early_return"):
+        restore_unexpected_site_changes(project_id, before, {filename})
+
+    try:
+        content = read_project_file(project_id, filename).strip()
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Claude Code 没有写入 {filename}") from exc
+    if not content or len(content) > MAX_FILE_CHARS:
+        raise RuntimeError(f"Claude Code 写入的 {filename} 为空或过大")
+    if filename == "index.html":
+        if "style.css" not in content:
+            content = content.replace("</head>", '  <link rel="stylesheet" href="style.css">\n</head>')
+        if "script.js" not in content:
+            content = content.replace("</body>", '  <script src="script.js"></script>\n</body>')
+
+    summary = f"Claude Code 已直接写入并稳定落盘 {filename}"
+    return GeneratedFile(
+        summary=summary,
+        content=content,
+        runtime_metrics=_aggregate_runtime_metrics(runs, attempt_count),
     )
-    response = await asyncio.to_thread(
-        agent,
-        Msg(name="孩子", role="user", content=prompt),
-    )
-    return _parse_generated_file(str(response.content), filename)
 
 
 def _parse_generated_site(text: str) -> GeneratedSite:
@@ -358,54 +680,36 @@ def _parse_generated_site(text: str) -> GeneratedSite:
 
 
 async def generate_site(
+    project_id: str,
     message: str,
     history: list[HistoryMessage],
     attachments: list[dict[str, Any]],
     plan: CreationPlan,
     existing_files: dict[str, str],
 ) -> GeneratedSite:
-    """Generate complete allowlisted website files with an AgentScope agent."""
-    _ensure_agentscope_runtime()
-    coder = DialogAgent(
-        name="小搭程序员",
-        sys_prompt=(
-            SYSTEM_PROMPT
-            + "\n你现在负责真正编写一个可直接运行的儿童网页作品。"
-            + "只使用原生 HTML、CSS、JavaScript，不使用外部网址、CDN、网络请求或第三方资源。"
-            + "作品必须有明显的视觉效果和至少一个有趣互动，文字适合儿童。"
-            + "HTML 必须引用相对路径 style.css 和 script.js。"
-            + "如果提供了已有代码，要在它的基础上按孩子的新要求修改，并返回三个文件的完整内容，不返回 diff。"
-            + '\n严格只返回 JSON：{"summary":"完成说明","html":"完整 HTML",'
-            + '"css":"完整 CSS","javascript":"完整 JavaScript"}。'
-            + "不要添加 Markdown 代码围栏，也不要解释 JSON。"
-        ),
-        model_config_name="deepseek_coder",
-        use_memory=False,
+    """Compatibility path: run the same three durable file jobs in sequence."""
+    current = dict(existing_files)
+    summaries = []
+    for filename in ("index.html", "style.css", "script.js"):
+        step = next(item for item in plan.steps if item.output == filename)
+        if not step.needs_change and filename in current:
+            continue
+        generated = await generate_file(
+            project_id,
+            message,
+            attachments,
+            plan,
+            step,
+            current,
+        )
+        current[filename] = generated.content
+        summaries.append(generated.summary)
+    missing = [name for name in ("index.html", "style.css", "script.js") if name not in current]
+    if missing:
+        raise RuntimeError(f"Claude Code 没有完成文件：{'、'.join(missing)}")
+    return GeneratedSite(
+        summary="；".join(summaries)[:240] or "作品文件已经完成",
+        html=current["index.html"],
+        css=current["style.css"],
+        javascript=current["script.js"],
     )
-
-    plan_text = "；".join(
-        f"{step.title}：{step.detail}"
-        for step in plan.steps
-    )
-    existing_hint = ""
-    if existing_files:
-        sections = []
-        for filename in ("index.html", "style.css", "script.js"):
-            if filename in existing_files:
-                sections.append(
-                    f"\n--- 当前 {filename} ---\n{existing_files[filename][:18_000]}",
-                )
-        existing_hint = "\n这是当前作品，请继续修改而不是另起炉灶：" + "".join(sections)
-
-    prompt = (
-        _conversation_hint(history)
-        + f"孩子这次说：{message}"
-        + _attachment_hint(attachments)
-        + f"\n已经确认的创作计划：{plan_text}。"
-        + existing_hint
-    )
-    response = await asyncio.to_thread(
-        coder,
-        Msg(name="孩子", role="user", content=prompt),
-    )
-    return _parse_generated_site(str(response.content))
