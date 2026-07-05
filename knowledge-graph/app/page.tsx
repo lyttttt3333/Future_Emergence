@@ -1,16 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { demoCatalog, type DemoCatalogItem, type DemoId } from "./demo-catalog";
-import BuoyancyDemo from "./demos/BuoyancyDemo";
-import ChemistryMixDemo from "./demos/ChemistryMixDemo";
-import GeneticsDemo from "./demos/GeneticsDemo";
-import MoonPhaseDemo from "./demos/MoonPhaseDemo";
-import SeaBreezeDemo from "./demos/SeaBreezeDemo";
-import TrigonometryDemo from "./demos/TrigonometryDemo";
-import WordRootsDemo from "./demos/WordRootsDemo";
+import { Suspense, useMemo, useState } from "react";
+import { knowledgeById, knowledgeCatalog, type KnowledgeManifest } from "./knowledge/registry";
 
-function EmptyStage({ onPick }: { onPick: (demo: DemoCatalogItem) => void }) {
+function EmptyStage({ onPick }: { onPick: (demo: KnowledgeManifest) => void }) {
   return (
     <div className="empty-stage">
       <div className="empty-constellation" aria-hidden="true">
@@ -20,7 +13,7 @@ function EmptyStage({ onPick }: { onPick: (demo: DemoCatalogItem) => void }) {
       <h2>选择一个知识点，打开它的专属演示</h2>
       <p>每个知识点都使用最适合它的表达方式：实验、参数图、词源树或组合棋盘。</p>
       <div className="empty-shortcuts">
-        {demoCatalog.map((demo) => (
+        {knowledgeCatalog.map((demo) => (
           <button key={demo.id} onClick={() => onPick(demo)}>
             <span style={{ background: demo.soft, color: demo.color }}>{demo.icon}</span>
             <strong>{demo.title}</strong>
@@ -35,18 +28,20 @@ function EmptyStage({ onPick }: { onPick: (demo: DemoCatalogItem) => void }) {
 export default function Home() {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<DemoId | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const selected = demoCatalog.find((demo) => demo.id === selectedId) ?? null;
+  const selectedModule = selectedId ? knowledgeById.get(selectedId) ?? null : null;
+  const selected = selectedModule?.manifest ?? null;
+  const SelectedDemo = selectedModule?.Component ?? null;
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return demoCatalog;
-    return demoCatalog.filter((demo) =>
+    if (!needle) return knowledgeCatalog;
+    return knowledgeCatalog.filter((demo) =>
       [demo.title, demo.subtitle, demo.subject, ...demo.keywords].some((value) => value.toLowerCase().includes(needle)),
     );
   }, [query]);
 
-  function pickDemo(demo: DemoCatalogItem) {
+  function pickDemo(demo: KnowledgeManifest) {
     setSelectedId(demo.id);
     setQuery(demo.title);
     setMenuOpen(false);
@@ -109,7 +104,7 @@ export default function Home() {
 
         <div className="quick-picks">
           <span>快速选择</span>
-          {demoCatalog.map((demo) => <button key={demo.id} onClick={() => pickDemo(demo)}>{demo.icon} {demo.title}</button>)}
+          {knowledgeCatalog.map((demo) => <button key={demo.id} onClick={() => pickDemo(demo)}>{demo.icon} {demo.title}</button>)}
         </div>
       </section>
 
@@ -121,13 +116,11 @@ export default function Home() {
         </div>
         <div className="stage-content">
           {!selected ? <EmptyStage onPick={pickDemo} /> : null}
-          {selected?.id === "buoyancy" ? <BuoyancyDemo /> : null}
-          {selected?.id === "trigonometry" ? <TrigonometryDemo /> : null}
-          {selected?.id === "word-roots" ? <WordRootsDemo /> : null}
-          {selected?.id === "genetics" ? <GeneticsDemo /> : null}
-          {selected?.id === "sea-breeze" ? <SeaBreezeDemo /> : null}
-          {selected?.id === "chemistry-mix" ? <ChemistryMixDemo /> : null}
-          {selected?.id === "moon-phase" ? <MoonPhaseDemo /> : null}
+          {SelectedDemo ? (
+            <Suspense fallback={<div className="empty-stage"><p>正在加载知识演示…</p></div>}>
+              <SelectedDemo />
+            </Suspense>
+          ) : null}
         </div>
       </section>
     </main>
