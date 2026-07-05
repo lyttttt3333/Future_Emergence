@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -14,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from .file_lock import exclusive_lock
 from .project_store import (
     ALLOWED_FILES,
     MATERIALS_DIRNAME,
@@ -54,11 +54,8 @@ def _version_lock(project_id: str) -> Iterator[Path]:
     directory.mkdir(parents=True, exist_ok=True)
     lock_path = directory / ".versions.lock"
     with lock_path.open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
+        with exclusive_lock(lock):
             yield directory
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def _file_manifest(filename: str, content: str) -> dict[str, Any]:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import re
@@ -10,6 +9,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+
+from .file_lock import exclusive_lock
 
 
 PROJECTS_DIR = Path(__file__).resolve().parent / "generated_projects"
@@ -55,11 +56,8 @@ def _materials_lock(project_id: str) -> Iterator[None]:
     path = project_directory(project_id) / ".kid-vibe" / "materials.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
+        with exclusive_lock(lock):
             yield
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def read_project_materials(project_id: str) -> list[dict[str, Any]]:

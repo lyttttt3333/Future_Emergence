@@ -26,6 +26,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+/logs/
 
 # env files (can opt-in for committing if needed)
 .env*
@@ -43,6 +44,9 @@ next-env.d.ts
 
 # python backend
 /.venv/
+/.conda/
+/.npm-cache/
+/.pip-cache/
 /backend/__pycache__/
 /backend/uploads/*
 !/backend/uploads/.gitkeep

@@ -11,6 +11,7 @@ import shlex
 import shutil
 import sys
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -84,17 +85,39 @@ class GeneratedFileFormatError(RuntimeError):
     """The model response could not be decoded into one complete file."""
 
 
+def _resolve_executable(command: str) -> str:
+    resolved = shutil.which(command)
+    if resolved:
+        return resolved
+    path = Path(command)
+    return str(path) if path.is_file() else ""
+
+
+def _configured_tmux_command() -> str:
+    configured = os.getenv("TMUX_CLI", "tmux").strip() or "tmux"
+    return _resolve_executable(configured)
+
+
+def _tmux_working_directory(path: Path) -> str:
+    if os.name != "nt":
+        return str(path)
+    resolved = path.resolve()
+    drive = resolved.drive.rstrip(":").lower()
+    rest = resolved.relative_to(resolved.anchor).as_posix()
+    return f"/{drive}/{rest}" if drive else resolved.as_posix()
+
+
 def claude_runtime_status() -> dict[str, Any]:
     """Return non-secret information about the local Claude Code harness."""
     command = os.getenv("CLAUDE_CLI", "claude").strip() or "claude"
-    resolved = shutil.which(command)
+    resolved = _resolve_executable(command)
     return {
         "configured": bool(resolved),
         "command": resolved or command,
         "provider": configured_provider(),
         "model": configured_model_alias(),
         "resolved_model": resolved_model_name(),
-        "persistent_runtime": bool(shutil.which("tmux")),
+        "persistent_runtime": bool(_configured_tmux_command()),
     }
 
 
@@ -111,7 +134,7 @@ def _write_runtime_json(path: Any, payload: dict[str, Any]) -> None:
 async def _tmux(*args: str) -> tuple[int, str]:
     socket_name = os.getenv("KID_VIBE_TMUX_SOCKET", "kid-vibe-frame").strip() or "kid-vibe-frame"
     process = await asyncio.create_subprocess_exec(
-        shutil.which("tmux") or "tmux",
+        _configured_tmux_command() or "tmux",
         "-L",
         socket_name,
         *args,
@@ -127,7 +150,7 @@ def _worker_session_name(project_id: str) -> str:
 
 
 async def _ensure_tmux_worker(project_id: str) -> str:
-    if not shutil.which("tmux"):
+    if not _configured_tmux_command():
         raise RuntimeError("没有找到 tmux，请先运行 brew install tmux")
     session = _worker_session_name(project_id)
     protocol = ensure_workspace_protocol(project_id)
@@ -166,7 +189,7 @@ async def _ensure_tmux_worker(project_id: str) -> str:
             "-s",
             session,
             "-c",
-            str(root),
+            _tmux_working_directory(root),
             command,
         )
         if code != 0:

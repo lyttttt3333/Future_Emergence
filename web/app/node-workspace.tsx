@@ -80,6 +80,37 @@ function formatStageDuration(milliseconds: number) {
   return `${(milliseconds / 1000).toFixed(milliseconds < 10_000 ? 1 : 0)} s`;
 }
 
+function apiDetailToMessage(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (!item || typeof item !== "object") return String(item);
+        const record = item as Record<string, unknown>;
+        const loc = Array.isArray(record.loc) ? record.loc.join(".") : "";
+        const msg = typeof record.msg === "string" ? record.msg : "";
+        return [loc, msg].filter(Boolean).join(": ");
+      })
+      .filter(Boolean)
+      .join("; ");
+  }
+  if (detail && typeof detail === "object") {
+    const record = detail as Record<string, unknown>;
+    return apiDetailToMessage(record.detail ?? record.message ?? record.msg);
+  }
+  return "";
+}
+
+async function apiErrorMessage(response: Response, fallback: string) {
+  const body = await response.text();
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    return apiDetailToMessage(parsed.detail ?? parsed) || body || `${fallback} (${response.status})`;
+  } catch {
+    return body || `${fallback} (${response.status})`;
+  }
+}
+
 function ActivityTimeline({ activity }: { activity: Activity | null }) {
   if (!activity || activity.events.length === 0) return null;
   const terminal = activity.status === "completed" || activity.status === "error";
@@ -213,6 +244,7 @@ export default function NodeWorkspace() {
   const [materialUploadError, setMaterialUploadError] = useState("");
   const [workspaceNotice, setWorkspaceNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -418,7 +450,7 @@ export default function NodeWorkspace() {
         method: "POST",
         body: formData,
       });
-      if (!response.ok) throw new Error(`步骤分析失败（${response.status}）`);
+      if (!response.ok) throw new Error(await apiErrorMessage(response, "步骤分析失败"));
       const data = (await response.json()) as {
         plan: Plan;
         attachments: StoredAttachment[];
@@ -480,6 +512,14 @@ export default function NodeWorkspace() {
     const state = getStepState(index);
     if (!plan || (state !== "ready" && state !== "error")) return;
     const step = plan.steps[index];
+    if (!prompt.trim()) {
+      setSelectedStep(index);
+      setPanelMode("step");
+      setFailedOutput(step.output);
+      setError("请先在上方输入本轮需求，再运行节点。");
+      promptInputRef.current?.focus();
+      return;
+    }
     setSelectedStep(index);
     setPanelMode("step");
     setRunningOutput(step.output);
@@ -500,7 +540,7 @@ export default function NodeWorkspace() {
               : "初始作品检查完成",
           }),
         });
-        if (!response.ok) throw new Error(`版本归档失败（${response.status}）`);
+        if (!response.ok) throw new Error(await apiErrorMessage(response, "版本归档失败"));
         const data = (await response.json()) as {
           version: ProjectVersion;
           versions: ProjectVersion[];
@@ -541,17 +581,7 @@ export default function NodeWorkspace() {
           client_started_at_ms: clientStartedAtMs,
         }),
       });
-      if (!response.ok) {
-        const body = await response.text();
-        let detail = body;
-        try {
-          const parsed = JSON.parse(body) as { detail?: string };
-          detail = parsed.detail || body;
-        } catch {
-          // Keep a non-JSON backend response as-is.
-        }
-        throw new Error(detail || `节点执行失败（${response.status}）`);
-      }
+      if (!response.ok) throw new Error(await apiErrorMessage(response, "节点执行失败"));
       const data = (await response.json()) as StepResponse;
       await refreshActivity(data.activity_id);
       setWrittenFiles((current) => [
@@ -866,6 +896,7 @@ export default function NodeWorkspace() {
             <div className="prompt-copy">
               <small>{promptWillRevise ? "REVISION BRIEF" : "CREATIVE BRIEF"}</small>
               <textarea
+                ref={promptInputRef}
                 aria-label={promptWillRevise ? "修改要求" : "作品 Prompt"}
                 onChange={(event) => updatePrompt(event.target.value)}
                 onKeyDown={(event) => {

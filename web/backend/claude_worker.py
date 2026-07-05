@@ -79,6 +79,8 @@ def start_claude(project: Path) -> subprocess.Popen[str]:
         stdout=subprocess.PIPE,
         stderr=stderr_log,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     stderr_log.close()
