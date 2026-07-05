@@ -1,4 +1,4 @@
-"""Claude Code CLI harness backed by the user's configured GLM model."""
+"""Claude Code CLI harness backed by a configured Anthropic-compatible model."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .claude_config import configured_model_alias, resolved_model_name
+from .claude_config import (
+    configuration_signature,
+    configured_model_alias,
+    configured_provider,
+    resolved_model_name,
+)
 from .project_store import MAX_FILE_CHARS, project_directory, read_project_file
 from .workspace_protocol import (
     append_activity_event,
@@ -86,6 +91,7 @@ def claude_runtime_status() -> dict[str, Any]:
     return {
         "configured": bool(resolved),
         "command": resolved or command,
+        "provider": configured_provider(),
         "model": configured_model_alias(),
         "resolved_model": resolved_model_name(),
         "persistent_runtime": bool(shutil.which("tmux")),
@@ -103,8 +109,11 @@ def _write_runtime_json(path: Any, payload: dict[str, Any]) -> None:
 
 
 async def _tmux(*args: str) -> tuple[int, str]:
+    socket_name = os.getenv("KID_VIBE_TMUX_SOCKET", "kid-vibe-frame").strip() or "kid-vibe-frame"
     process = await asyncio.create_subprocess_exec(
         shutil.which("tmux") or "tmux",
+        "-L",
+        socket_name,
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -126,13 +135,15 @@ async def _ensure_tmux_worker(project_id: str) -> str:
     code, _ = await _tmux("has-session", "-t", session)
     if code == 0 and status_file.is_file():
         worker_status = read_json(status_file)
-        model_changed = (
+        configuration_changed = (
             worker_status.get("model") != configured_model_alias()
             or worker_status.get("resolved_model") != resolved_model_name()
+            or worker_status.get("provider") != configured_provider()
+            or worker_status.get("configuration_signature") != configuration_signature()
         )
         queue_dir = protocol / "runtime" / "queue"
         worker_busy = queue_dir.is_dir() and any(queue_dir.glob("*.json"))
-        if model_changed and not worker_busy:
+        if configuration_changed and not worker_busy:
             await _tmux("kill-session", "-t", session)
             code = 1
     if code != 0:
@@ -332,10 +343,27 @@ def _attachment_hint(attachments: list[dict[str, Any]]) -> str:
     if not attachments:
         return ""
     names = "、".join(item["original_name"] for item in attachments)
+    image_guidance = (
+        "文本和图片材料都可以按需读取；结合实际内容和 Prompt 使用。"
+        if configured_provider().startswith("Kimi")
+        else "文本材料可以读取；图片材料直接通过 web_path 作为网页资源使用。"
+    )
     return (
         f"\n孩子同时附上了这些材料：{names}。"
-        "当前只把它们当作创作参考的文件名，不要声称已经读取文件内容。"
+        f"材料已经放在当前项目的 materials 目录中；{image_guidance}"
     )
+
+
+def _plan_material_instruction() -> str:
+    if configured_provider().startswith("Kimi"):
+        return "如果 attachments 非空，按需读取 project_path 指向的文本或图片素材，并结合实际内容与 Prompt 判断用途。"
+    return "如果 attachments 非空，文本素材可读取 project_path；图片素材不要用 Read 打开，规划时根据文件名与 Prompt 判断用途。"
+
+
+def _file_material_instruction() -> str:
+    if configured_provider().startswith("Kimi"):
+        return "如果 attachments 非空，按需读取 project_path 指向的文本或图片素材；网页中使用其 web_path。Prompt 点名素材时必须采用，不要改写或清空 materials 目录。"
+    return "如果 attachments 非空，文本素材可按需读取 project_path；图片素材不要用 Read 打开，直接在网页中使用其 web_path。Prompt 提到素材时必须优先采用，不要改写或清空 materials 目录。"
 
 
 def _conversation_hint(history: list[HistoryMessage]) -> str:
@@ -480,7 +508,7 @@ async def create_plan(
             "mode": "revise" if revision else "create",
             "message": message,
             "history": [item.model_dump() for item in history[-8:]],
-            "attachments": [item.get("original_name", "材料") for item in attachments],
+            "attachments": attachments,
             "existing_files": list(current_files),
         },
     )
@@ -491,11 +519,13 @@ async def create_plan(
         project_id,
         "review" if revision else "plan",
         {
+            "activity_id": activity_id,
             "request_file": ".kid-vibe/request.json",
             "template_file": template,
             "allowed_write_files": [result_relative],
             "instructions": [
                 "读取 request_file。修改模式下先读取现有 index.html、style.css、script.js。",
+                _plan_material_instruction(),
                 "复制 template_file 的字段和四个固定 output，不得增删步骤。",
                 "填写简短中文 title、detail 和 summary。",
                 "创建模式 needs_change 全部为 true。",
@@ -602,11 +632,12 @@ async def generate_file(
             "request": message,
             "plan": plan.model_dump(),
             "step": step.model_dump(),
-            "attachments": [item.get("original_name", "材料") for item in attachments],
+            "attachments": attachments,
             "target_file": filename,
             "allowed_write_files": [filename],
             "instructions": [
                 "读取当前目录中已经存在的网站文件，理解后再动手。",
+                _file_material_instruction(),
                 f"只创建或修改 {filename}；与本步无关的已有内容必须保留。",
                 target_rule,
                 "只使用原生 HTML、CSS、JavaScript，不使用外部网址、CDN、网络请求或第三方资源。",

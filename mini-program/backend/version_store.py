@@ -14,12 +14,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from .project_store import ALLOWED_FILES, project_directory, read_project, validate_project_id
+from .project_store import (
+    ALLOWED_FILES,
+    MATERIALS_DIRNAME,
+    project_directory,
+    project_material_path,
+    ensure_miniprogram_scaffold,
+    read_project,
+    read_project_materials,
+    validate_project_id,
+)
 
 
 VERSION_STORE_DIR = Path(__file__).resolve().parent / "project_versions"
 VERSION_STORE_DIR.mkdir(parents=True, exist_ok=True)
 VERSION_ID_PATTERN = re.compile(r"^v\d{3,}$")
+CONTENT_FINGERPRINT_FILES = tuple(
+    filename for filename in ALLOWED_FILES if filename != "project.config.json"
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -62,14 +74,35 @@ def _file_manifest(filename: str, content: str) -> dict[str, Any]:
     }
 
 
-def _fingerprint(files: dict[str, str]) -> str:
+def _fingerprint(files: dict[str, str], materials: list[dict[str, Any]] | None = None) -> str:
+    """Hash authored mini-program content, excluding DevTools-owned project settings."""
     digest = hashlib.sha256()
-    for filename in ALLOWED_FILES:
+    for filename in CONTENT_FINGERPRINT_FILES:
         digest.update(filename.encode("utf-8"))
         digest.update(b"\0")
         digest.update(files[filename].encode("utf-8"))
         digest.update(b"\0")
+    for material in sorted(materials or [], key=lambda item: str(item.get("stored_name", ""))):
+        digest.update(str(material.get("stored_name", "")).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(str(material.get("sha256", "")).encode("utf-8"))
+        digest.update(b"\0")
     return digest.hexdigest()
+
+
+def _manifest_content_fingerprint(directory: Path, manifest: dict[str, Any]) -> str:
+    stored = str(manifest.get("content_fingerprint") or "")
+    if stored:
+        return stored
+    version_id = str(manifest.get("version_id") or "")
+    files: dict[str, str] = {}
+    try:
+        for filename in CONTENT_FINGERPRINT_FILES:
+            files[filename] = (directory / version_id / filename).read_text(encoding="utf-8")
+    except OSError:
+        return str(manifest.get("fingerprint") or "")
+    materials = manifest.get("materials")
+    return _fingerprint(files, materials if isinstance(materials, list) else [])
 
 
 def _read_manifests_unlocked(directory: Path) -> list[dict[str, Any]]:
@@ -100,15 +133,17 @@ def archive_current_version(
     summary: str,
 ) -> tuple[dict[str, Any], bool]:
     """Atomically archive the complete current site, deduplicating identical files."""
+    ensure_miniprogram_scaffold(project_id)
     files = read_project(project_id)
     missing = [filename for filename in ALLOWED_FILES if filename not in files]
     if missing:
         raise ValueError(f"版本归档缺少文件：{'、'.join(missing)}")
-    fingerprint = _fingerprint(files)
+    materials = read_project_materials(project_id)
+    fingerprint = _fingerprint(files, materials)
 
     with _version_lock(project_id) as directory:
         manifests = _read_manifests_unlocked(directory)
-        if manifests and manifests[-1].get("fingerprint") == fingerprint:
+        if manifests and _manifest_content_fingerprint(directory, manifests[-1]) == fingerprint:
             return manifests[-1], False
 
         sequence = int(manifests[-1]["sequence"]) + 1 if manifests else 0
@@ -124,14 +159,25 @@ def archive_current_version(
             "message": message.strip()[:4_000],
             "summary": summary.strip()[:500],
             "fingerprint": fingerprint,
+            "content_fingerprint": fingerprint,
+            "fingerprint_schema": "mini-source-v2",
             "files": [_file_manifest(filename, files[filename]) for filename in ALLOWED_FILES],
+            "materials": materials,
         }
         staging = directory / f".{version_id}-{uuid.uuid4().hex}.tmp"
         destination = directory / version_id
         staging.mkdir(parents=False, exist_ok=False)
         try:
             for filename in ALLOWED_FILES:
-                (staging / filename).write_text(files[filename], encoding="utf-8")
+                destination_file = staging / filename
+                destination_file.parent.mkdir(parents=True, exist_ok=True)
+                destination_file.write_text(files[filename], encoding="utf-8")
+            if materials:
+                material_directory = staging / MATERIALS_DIRNAME
+                material_directory.mkdir()
+                for material in materials:
+                    source = project_material_path(project_id, str(material["stored_name"]))
+                    shutil.copy2(source, material_directory / str(material["stored_name"]))
             (staging / "manifest.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
@@ -153,6 +199,19 @@ def read_version_file(project_id: str, version_id: str, filename: str) -> str:
     if not path.is_file() or path.is_symlink():
         raise FileNotFoundError(filename)
     return path.read_text(encoding="utf-8")
+
+
+def read_version_material(project_id: str, version_id: str, stored_name: str) -> Path:
+    if not VERSION_ID_PATTERN.fullmatch(version_id):
+        raise FileNotFoundError(version_id)
+    safe_name = Path(stored_name).name
+    if safe_name != stored_name or not safe_name:
+        raise FileNotFoundError(stored_name)
+    directory = (version_project_directory(project_id) / version_id / MATERIALS_DIRNAME).resolve()
+    path = (directory / safe_name).resolve()
+    if path.parent != directory or not path.is_file() or path.is_symlink():
+        raise FileNotFoundError(stored_name)
+    return path
 
 
 def revision_path(project_id: str) -> Path:
@@ -189,8 +248,12 @@ def begin_revision(project_id: str, message: str) -> dict[str, Any]:
         base = versions[-1]
         files = read_project(project_id)
         if all(filename in files for filename in ALLOWED_FILES):
-            current_fingerprint = _fingerprint(files)
-            if base.get("fingerprint") != current_fingerprint:
+            current_fingerprint = _fingerprint(files, read_project_materials(project_id))
+            base_fingerprint = _manifest_content_fingerprint(
+                version_project_directory(project_id),
+                base,
+            )
+            if base_fingerprint != current_fingerprint:
                 raise ValueError("当前工作区与最新正式版本不一致，请先完成预览归档再开始新修改")
     revision = {
         "status": "draft",

@@ -11,7 +11,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .claude_config import configured_model_alias, resolved_model_name
+from dotenv import load_dotenv
+
+from .claude_config import (
+    configuration_signature,
+    configured_claude_environment,
+    configured_model_alias,
+    configured_provider,
+    resolved_model_name,
+)
 from .project_store import ALLOWED_FILES, project_directory, write_project_file
 from .workspace_protocol import append_activity_event
 
@@ -21,7 +29,10 @@ SYSTEM_PROMPT = (
     "任务 JSON 是唯一指令来源；先读取它，只修改 allowed_write_files 列出的文件。"
     "代码必须直接写入磁盘，不要把完整代码放进终端回复。任务含 result_file 时才填写该结果文件。"
     "不要访问网络，不要修改当前项目目录之外的内容。"
+    "每条用户消息都是一个独立 job；历史 job 只可作为代码背景，不可作为当前需求。"
 )
+
+WORKER_PROTOCOL_VERSION = 2
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -35,6 +46,9 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def start_claude(project: Path) -> subprocess.Popen[str]:
+    settings_path = project / ".claude" / "settings.local.json"
+    write_json(settings_path, {"env": configured_claude_environment()})
+    settings_path.chmod(0o600)
     command = [
         os.getenv("CLAUDE_CLI", "claude"),
         "--print",
@@ -42,6 +56,7 @@ def start_claude(project: Path) -> subprocess.Popen[str]:
         "stream-json",
         "--output-format",
         "stream-json",
+        "--replay-user-messages",
         "--verbose",
         "--max-turns",
         os.getenv("CLAUDE_MAX_TURNS", "100"),
@@ -90,13 +105,20 @@ def _tool_activity(name: str, tool_input: dict[str, Any]) -> tuple[str, str, str
 def run_job(
     process: subprocess.Popen[str],
     relative_job: str,
+    job: dict[str, Any],
     project_id: str,
     activity_id: str,
 ) -> dict[str, Any]:
     if process.stdin is None or process.stdout is None:
         raise RuntimeError("Claude stream pipe 不可用")
+    turn_marker = f"kid-vibe-job:{Path(relative_job).stem}"
+    request = job.get("request") if isinstance(job.get("request"), dict) else {}
+    request_id = str(request.get("request_id") or job.get("job_id") or "")
+    current_message = str(request.get("message") or job.get("request") or "").strip()
     prompt = (
-        f"读取 {relative_job}，完成其中的任务。"
+        f"本轮唯一标识：{turn_marker}。这是独立新任务，忽略历史任务的需求、计划和结论。"
+        f"当前 request_id：{request_id}；当前需求：{current_message[:2000]}。"
+        f"必须重新读取 {relative_job}，并只按其中本轮 request 和 instructions 完成任务。"
         "所有中间状态、计划和结果都写入任务指定的文件；终端最后只回复一句完成状态。"
     )
     message = {
@@ -112,6 +134,7 @@ def run_job(
     session_id = None
     actual_model = None
     last_activity: tuple[str, str, str] | None = None
+    current_turn_acknowledged = False
     while True:
         line = process.stdout.readline()
         if not line:
@@ -131,6 +154,22 @@ def run_job(
                     "Claude Code 已接收任务",
                     f"{configured_model_alias()} → {actual_model}",
                 )
+        if event.get("type") == "user":
+            replay_message = event.get("message") or {}
+            replay_content = replay_message.get("content") or []
+            if isinstance(replay_content, str):
+                replay_text = replay_content
+            else:
+                replay_text = "\n".join(
+                    str(block.get("text") or "")
+                    for block in replay_content
+                    if isinstance(block, dict) and block.get("type") == "text"
+                )
+            if turn_marker in replay_text:
+                current_turn_acknowledged = True
+            continue
+        if not current_turn_acknowledged:
+            continue
         if activity_id and event.get("type") == "assistant":
             message_payload = event.get("message") or {}
             for block in message_payload.get("content") or []:
@@ -193,6 +232,7 @@ def restore_unexpected_files(
 
 
 def main() -> None:
+    load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("--project-id", required=True)
     args = parser.parse_args()
@@ -211,6 +251,9 @@ def main() -> None:
             "worker_pid": os.getpid(),
             "claude_pid": process.pid,
             "project_id": args.project_id,
+            "worker_protocol_version": WORKER_PROTOCOL_VERSION,
+            "provider": configured_provider(),
+            "configuration_signature": configuration_signature(),
             "model": configured_model_alias(),
             "resolved_model": resolved_model_name(),
             "started_at": datetime.now(timezone.utc).isoformat(),
@@ -232,9 +275,9 @@ def main() -> None:
         job_path = project / str(payload["job_file"])
         job = json.loads(job_path.read_text(encoding="utf-8"))
         allowed = {
-            Path(str(path)).name
+            Path(str(path)).as_posix()
             for path in job.get("allowed_write_files", [])
-            if Path(str(path)).name in ALLOWED_FILES
+            if Path(str(path)).as_posix() in ALLOWED_FILES
         }
         before = snapshot_site_files(project)
         worker_started_at_ms = time.time_ns() // 1_000_000
@@ -252,6 +295,7 @@ def main() -> None:
             result = run_job(
                 process,
                 str(payload["job_file"]),
+                job,
                 args.project_id,
                 activity_id,
             )
