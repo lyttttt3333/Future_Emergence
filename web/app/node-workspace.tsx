@@ -342,6 +342,8 @@ export default function NodeWorkspace() {
     versions.length > 0 || completed.includes("preview") || resultUrl,
   );
   const promptWillRevise = workflowMode === "revise" || canAutoRevise;
+  const canDownloadProject = projectId !== "studio-draft" && writtenFiles.length === SITE_FILES.length;
+  const projectDownloadUrl = `${API_URL}/api/projects/${projectId}/download`;
 
   const healthText = {
     checking: "正在连接 Agent",
@@ -809,7 +811,27 @@ export default function NodeWorkspace() {
         <aside className="explorer-pane" aria-label="项目文件结构">
           <div className="pane-title">
             <div><small>PROJECT</small><h2>项目文件</h2></div>
-            <span>{completedFileCount}/3</span>
+            <div className="pane-title-actions">
+              {canDownloadProject ? (
+                <a
+                  aria-label="下载当前工作区全部网页文件"
+                  className="project-download"
+                  href={projectDownloadUrl}
+                  title="下载 index.html、style.css、script.js 和素材"
+                >
+                  ⇩ 下载
+                </a>
+              ) : (
+                <span
+                  aria-disabled="true"
+                  className="project-download disabled"
+                  title="三份网页文件都生成后才能下载"
+                >
+                  ⇩ 下载
+                </span>
+              )}
+              <span className="file-count">{completedFileCount}/3</span>
+            </div>
           </div>
           <div className="project-root">
             <div className="root-line"><span>⌄</span><strong>{projectId}</strong></div>

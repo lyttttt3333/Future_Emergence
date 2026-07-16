@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import json
 import logging
 import os
 import re
 import time
 import uuid
-import asyncio
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -35,6 +37,8 @@ from .agent_service import (
     generate_site,
 )
 from .project_store import (
+    ALLOWED_FILES,
+    MATERIALS_DIRNAME,
     MAX_PROJECT_MATERIALS,
     add_project_material,
     project_directory,
@@ -73,10 +77,37 @@ INLINE_MATERIAL_TYPES = frozenset(
 )
 logger = logging.getLogger(__name__)
 
+
+def configured_frontend_origins() -> list[str]:
+    origins = [
+        origin.strip()
+        for origin in os.getenv("FRONTEND_ORIGIN", "http://localhost:3000").split(",")
+        if origin.strip()
+    ]
+    origins.extend(
+        [
+            "http://localhost:3000",
+            "http://localhost:3001",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:3001",
+        ],
+    )
+    return list(dict.fromkeys(origins))
+
+
+def frontend_frame_ancestors() -> str:
+    origins = [
+        *configured_frontend_origins(),
+        "http://localhost:*",
+        "http://127.0.0.1:*",
+    ]
+    return " ".join(dict.fromkeys(origins))
+
+
 app = FastAPI(title="小搭 Agent Bridge", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")],
+    allow_origins=["*"],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
@@ -188,7 +219,6 @@ async def wait_for_project_worker(
 
 
 def project_html_response(html: str, request: Request) -> HTMLResponse:
-    frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
     backend_origin = str(request.base_url).rstrip("/")
     return HTMLResponse(
         html,
@@ -203,7 +233,7 @@ def project_html_response(html: str, request: Request) -> HTMLResponse:
                 "media-src 'self' data: blob:; "
                 "connect-src 'none'; object-src 'none'; "
                 "base-uri 'self'; form-action 'none'; "
-                f"frame-ancestors {frontend_origin}"
+                f"frame-ancestors {frontend_frame_ancestors()}"
             ),
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
@@ -216,6 +246,21 @@ def version_material_urls(content: str, project_id: str, version_id: str) -> str
     current_prefix = f"/api/projects/{project_id}/materials/"
     version_prefix = f"/api/projects/{project_id}/versions/{version_id}/materials/"
     return content.replace(current_prefix, version_prefix)
+
+
+def offline_project_urls(content: str, project_id: str) -> str:
+    """Point downloaded files at sibling files and the local materials folder."""
+    material_api_pattern = (
+        rf"(?:https?://(?:127\.0\.0\.1|localhost)(?::\d+)?)?"
+        rf"/api/projects/{re.escape(project_id)}/materials/"
+    )
+    asset_api_pattern = (
+        rf"(?:https?://(?:127\.0\.0\.1|localhost)(?::\d+)?)?"
+        rf"/api/projects/{re.escape(project_id)}/(?:source/)?"
+        rf"(?P<filename>{'|'.join(re.escape(filename) for filename in ALLOWED_FILES)})"
+    )
+    content = re.sub(material_api_pattern, f"{MATERIALS_DIRNAME}/", content)
+    return re.sub(asset_api_pattern, lambda match: match.group("filename"), content)
 
 
 @app.get("/api/health")
@@ -286,6 +331,75 @@ async def project_files(project_id: str) -> dict[str, Any]:
             for name in ("index.html", "style.css", "script.js")
         ),
     }
+
+
+@app.get("/api/projects/{project_id}/download")
+async def download_project(project_id: str) -> StreamingResponse:
+    try:
+        safe_id = validate_project_id(project_id)
+        files = read_project(safe_id)
+        missing = [filename for filename in ALLOWED_FILES if filename not in files]
+        if missing:
+            raise HTTPException(
+                status_code=409,
+                detail=f"还有文件未生成：{'、'.join(missing)}",
+            )
+        materials = read_project_materials(safe_id)
+
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zip_file:
+            for filename in ALLOWED_FILES:
+                zip_file.writestr(filename, offline_project_urls(files[filename], safe_id))
+
+            for material in materials:
+                stored_name = str(material["stored_name"])
+                zip_file.write(
+                    project_material_path(safe_id, stored_name),
+                    f"{MATERIALS_DIRNAME}/{stored_name}",
+                )
+
+            manifest = {
+                "project_id": safe_id,
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+                "files": [
+                    {
+                        "name": filename,
+                        "size": len(files[filename].encode("utf-8")),
+                    }
+                    for filename in ALLOWED_FILES
+                ],
+                "materials": materials,
+            }
+            zip_file.writestr(
+                "manifest.json",
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            )
+            zip_file.writestr(
+                "README.txt",
+                (
+                    "解压后直接用浏览器打开 index.html。\n"
+                    "style.css、script.js 和 materials/ 需要和 index.html 保持在同一目录下。\n"
+                ),
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="下载素材不存在") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="打包项目文件失败") from exc
+
+    archive.seek(0)
+    payload = archive.getvalue()
+    return StreamingResponse(
+        iter([payload]),
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{safe_id}.zip"',
+            "Content-Length": str(len(payload)),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.get("/api/projects/{project_id}/materials")

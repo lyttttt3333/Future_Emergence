@@ -34,7 +34,7 @@ button { color: inherit; }
 
 .explorer-pane { min-width: 0; border-right: 1px solid var(--line); background: #f7faf9; display: grid; grid-template-rows: 86px minmax(0,1fr) auto; }
 .pane-title, .inspector-title { padding: 0 17px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.76); display: flex; align-items: center; }
-.pane-title { justify-content: space-between; }.pane-title small, .graph-heading small, .prompt-copy small, .inspector-title small { color: #8c9a96; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 7px; letter-spacing: .13em; }.pane-title h2, .inspector-title h2 { margin: 4px 0 0; font-size: 13px; }.pane-title > span { min-width: 38px; padding: 5px 7px; border-radius: 99px; background: var(--mint-soft); color: #367466; text-align: center; font-size: 8px; font-weight: 800; }
+.pane-title { gap: 10px; justify-content: space-between; }.pane-title small, .graph-heading small, .prompt-copy small, .inspector-title small { color: #8c9a96; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 7px; letter-spacing: .13em; }.pane-title h2, .inspector-title h2 { margin: 4px 0 0; font-size: 13px; }.pane-title-actions { display: flex; align-items: center; gap: 6px; }.project-download { min-height: 28px; padding: 0 8px; border: 1px solid #acd2c7; border-radius: 8px; background: white; color: #28725e; display: flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 900; text-decoration: none; white-space: nowrap; cursor: pointer; }.project-download:hover { background: #eef9f5; }.project-download.disabled { border-color: #d7e0dd; background: #eef3f1; color: #8ca09a; cursor: not-allowed; opacity: .58; }.pane-title-actions .file-count { min-width: 38px; padding: 5px 7px; border-radius: 99px; background: var(--mint-soft); color: #367466; text-align: center; font-size: 8px; font-weight: 800; }
 .project-root { min-height: 0; padding: 14px 11px; overflow: auto; }
 .root-line { height: 34px; padding: 0 8px; border-radius: 8px; background: #eaf2ef; display: flex; align-items: center; gap: 7px; }.root-line span { color: #6d817c; font-size: 10px; }.root-line strong { min-width: 0; overflow: hidden; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .tree-branch { margin-left: 14px; padding: 8px 0 0 11px; border-left: 1px solid #ccd9d6; display: grid; gap: 4px; }
@@ -89,7 +89,8 @@ button { color: inherit; }
 .inspector-title small { font-size: 10px; }
 .pane-title h2,
 .inspector-title h2 { font-size: 16px; }
-.pane-title > span { font-size: 11px; }
+.project-download,
+.pane-title-actions .file-count { font-size: 11px; }
 .root-line strong { font-size: 12px; }
 .empty-tree strong { font-size: 11px; }
 .empty-tree small { font-size: 10px; }

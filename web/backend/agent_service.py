@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -131,18 +132,31 @@ def _write_runtime_json(path: Any, payload: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
-async def _tmux(*args: str) -> tuple[int, str]:
+def _run_tmux_command(args: tuple[str, ...]) -> tuple[int, str]:
     socket_name = os.getenv("KID_VIBE_TMUX_SOCKET", "kid-vibe-frame").strip() or "kid-vibe-frame"
-    process = await asyncio.create_subprocess_exec(
-        _configured_tmux_command() or "tmux",
-        "-L",
-        socket_name,
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    stdout, _ = await process.communicate()
-    return process.returncode or 0, stdout.decode("utf-8", errors="replace")
+    try:
+        completed = subprocess.run(
+            [_configured_tmux_command() or "tmux", "-L", socket_name, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except FileNotFoundError:
+        return 127, "没有找到 tmux"
+    except subprocess.TimeoutExpired as exc:
+        output = exc.stdout or "tmux 命令超时"
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        return 124, str(output)
+    return completed.returncode or 0, completed.stdout
+
+
+async def _tmux(*args: str) -> tuple[int, str]:
+    return await asyncio.to_thread(_run_tmux_command, tuple(args))
 
 
 def _worker_session_name(project_id: str) -> str:
