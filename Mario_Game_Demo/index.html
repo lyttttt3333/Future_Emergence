@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>超级玛丽像素小游戏</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="shell" aria-label="超级玛丽像素小游戏">
+      <section class="game-wrap">
+        <div class="topbar" aria-live="polite">
+          <div><span>分数</span><strong id="hud-score">000000</strong></div>
+          <div><span>金币</span><strong id="hud-coins">00</strong></div>
+          <div><span>生命</span><strong id="hud-lives">03</strong></div>
+          <div><span>时间</span><strong id="hud-time">300</strong></div>
+        </div>
+
+        <canvas
+          id="game"
+          width="384"
+          height="216"
+          tabindex="0"
+          aria-label="游戏画面"
+        ></canvas>
+
+        <div id="overlay" class="overlay">
+          <div class="overlay-panel">
+            <h1 id="overlay-title">超级玛丽</h1>
+            <p id="overlay-copy">像素关卡已准备好</p>
+            <button id="start-button" type="button">开始</button>
+          </div>
+        </div>
+
+        <div class="touch-controls" aria-label="触屏控制">
+          <button type="button" data-action="left" aria-label="左">◀</button>
+          <button type="button" data-action="right" aria-label="右">▶</button>
+          <button type="button" data-action="jump" aria-label="跳">▲</button>
+        </div>
+      </section>
+    </main>
+
+    <script src="game.js"></script>
+  </body>
+</html>

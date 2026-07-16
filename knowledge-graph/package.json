@@ -10,7 +10,9 @@
     "build": "vinext build",
     "start": "vinext start",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "knowledge:new": "node scripts/create-knowledge.mjs",
+    "knowledge:check": "node scripts/validate-knowledge.mjs"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
