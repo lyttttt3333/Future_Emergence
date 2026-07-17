@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 96" role="img" aria-label="original snow ridge tile">
+  <g stroke="#18344f" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 64c39-24 74-28 106-12 29 15 58 13 88-6 40-25 82-24 126 3v47H0Z" fill="#f7fbff" stroke-width="0"/>
+    <path d="M0 64c39-24 74-28 106-12 29 15 58 13 88-6 40-25 82-24 126 3" fill="none" stroke="#18344f" stroke-width="5"/>
+    <path d="M24 73c24-11 47-12 70-2M176 64c34-17 68-18 104-2" fill="none" stroke="#bee9f6" stroke-width="5"/>
+  </g>
+</svg>

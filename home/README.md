@@ -9,6 +9,9 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 - `knowledge-graph`：知识图谱演示工作台
 - `agent-workflow`：Agent Workflow 知识案例 / 知识卡片展示
 - `Mario_Game_Demo`：KIDVIBE 原本的经典马里奥游戏网页
+- `Ski_Adventure_Assets`：原创滑雪主题透明 SVG 素材包
+- `Ski_Adventure_Demo`：使用原创素材搭建的滑雪逃脱 Demo
+- `FPS_Room_Shooter_Demo`：第一视角房间射击训练 Demo
 
 ## 当前架构说明
 
@@ -20,6 +23,7 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 - 知识图谱运行在 `3300`
 - Agent Workflow 运行在 `3600`
 - 原始马里奥 Demo 是静态网页，可以用任意静态服务器运行在 `3900`
+- 滑雪素材包、滑雪 Demo 和 FPS Demo 可以从 KIDVIBE 根目录启动静态服务，运行在 `4000`
 
 所以在本地开发阶段，如果只是点链接访问完整功能，相关子项目需要分别启动。
 
@@ -35,6 +39,14 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 ```text
 INTEGRATED_VERSION_DEPLOYMENT.md
 ```
+
+Windows 裸机推荐直接从仓库根目录运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows-one-click-install-cn.ps1
+```
+
+该脚本会在 WSL Ubuntu 中自动安装 Node/npm、Python、tmux、Claude Code CLI / Harness 和项目依赖。
 
 ## 本地启动
 
@@ -55,6 +67,9 @@ NEXT_PUBLIC_MINI_PROGRAM_PLATFORM_URL=http://localhost:3100
 NEXT_PUBLIC_KNOWLEDGE_GRAPH_URL=http://localhost:3300
 NEXT_PUBLIC_AGENT_WORKFLOW_URL=http://localhost:3600
 NEXT_PUBLIC_MARIO_DEMO_URL=http://localhost:3900
+NEXT_PUBLIC_SKI_ADVENTURE_ASSETS_URL=http://localhost:4000/Ski_Adventure_Assets/
+NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL=http://localhost:4000/Ski_Adventure_Demo/
+NEXT_PUBLIC_FPS_ROOM_SHOOTER_URL=http://localhost:4000/FPS_Room_Shooter_Demo/
 ```
 
 线上部署主页时，把这些变量改成对应平台或作品的生产地址即可。

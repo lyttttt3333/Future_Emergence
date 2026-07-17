@@ -56,12 +56,42 @@ export const teachingPlatforms = [
       "http://localhost:3900",
     meta: "Mario_Game_Demo/",
   },
+  {
+    title: "滑雪大冒险原创素材包",
+    subtitle: "透明背景 SVG 游戏素材",
+    summary:
+      "基于雪崩追逐、动物助力、雪坡滑行等设计模式重新绘制原创素材，包含滑雪主角、企鹅、雪怪、老鹰、雪地摩托、障碍物和雪山场景。",
+    href:
+      process.env.NEXT_PUBLIC_SKI_ADVENTURE_ASSETS_URL ??
+      "http://localhost:4000/Ski_Adventure_Assets/",
+    meta: "Ski_Adventure_Assets/",
+  },
+  {
+    title: "滑雪大冒险 Demo",
+    subtitle: "原创滑雪逃脱小游戏",
+    summary:
+      "使用自制滑雪素材包搭建的 Canvas 小游戏：点击跳跃、长按翻转、收集星星、骑乘动物助力并躲开雪崩。",
+    href:
+      process.env.NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL ??
+      "http://localhost:4000/Ski_Adventure_Demo/",
+    meta: "Ski_Adventure_Demo/",
+  },
+  {
+    title: "第一视角枪战 Demo",
+    subtitle: "房间射击训练小游戏",
+    summary:
+      "一个纯 Canvas 的 2.5D 第一视角射击训练房：WASD 移动，鼠标转向，点击射击机器人靶机，适合展示简单 FPS 原型。",
+    href:
+      process.env.NEXT_PUBLIC_FPS_ROOM_SHOOTER_URL ??
+      "http://localhost:4000/FPS_Room_Shooter_Demo/",
+    meta: "FPS_Room_Shooter_Demo/",
+  },
 ];
 
 export const notices = [
   "未来涌现团队主页已升级为统一作品入口",
   "网页制作、小程序制作、知识图谱与 Agent Workflow 已纳入平台矩阵",
-  "经典马里奥 Demo 已作为素材复刻案例收录",
+  "经典马里奥 Demo、原创滑雪 Demo 与第一视角射击 Demo 已作为游戏案例收录",
 ];
 
 export const faculty = [
@@ -74,7 +104,8 @@ export const research = [
   "面向少儿创作的图形化 Vibe Coding 流程",
   "微信小程序教学原型的自动生成与本地解释预览",
   "知识图谱、知识卡片与 Agent 工作流的可编辑学习界面",
-  "游戏运行素材复刻、Prompt 打磨与候选案例评估流程",
+  "游戏运行素材复刻、原创素材绘制、Prompt 打磨与候选案例评估流程",
+  "Canvas 游戏原型，包括横版平台、滑雪逃脱和第一视角射击训练房",
 ];
 
 export const showcases = [
@@ -101,5 +132,21 @@ export const showcases = [
     href:
       process.env.NEXT_PUBLIC_MARIO_DEMO_URL ??
       "http://localhost:3900",
+  },
+  {
+    title: "滑雪 Demo：原创素材复刻流程",
+    detail:
+      "从滑雪逃脱类玩法里提取设计模式，重新绘制透明 SVG 素材，并用 Canvas 做成可试玩小游戏。",
+    href:
+      process.env.NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL ??
+      "http://localhost:4000/Ski_Adventure_Demo/",
+  },
+  {
+    title: "FPS Demo：第一视角房间训练",
+    detail:
+      "用 Canvas raycasting 做出房间、墙面遮挡、准星命中、弹药血量和机器人靶机巡逻。",
+    href:
+      process.env.NEXT_PUBLIC_FPS_ROOM_SHOOTER_URL ??
+      "http://localhost:4000/FPS_Room_Shooter_Demo/",
   },
 ];

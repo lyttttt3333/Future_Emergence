@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ski Adventure Demo</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="game-shell">
+    <section class="intro compact">
+      <p class="eyebrow">KIDVIBE Original Game Demo</p>
+      <h1>Ski Adventure</h1>
+      <p>点击 / 空格跳跃，长按翻转，收集星星并甩开雪崩。</p>
+    </section>
+
+    <section class="stage-card">
+      <canvas id="game" width="960" height="540" aria-label="Ski Adventure game canvas"></canvas>
+      <div class="hud-help">
+        <span>空格 / 点击：跳跃</span>
+        <span>长按：空中翻转</span>
+        <span>R：重新开始</span>
+      </div>
+    </section>
+
+    <section class="asset-note">
+      <strong>素材引用</strong>
+      <code>../Ski_Adventure_Assets/characters/skier_idle.svg</code>
+      <code>../Ski_Adventure_Assets/helpers/penguin_slide.svg</code>
+      <code>../Ski_Adventure_Assets/scenery/avalanche_wall.svg</code>
+    </section>
+  </main>
+
+  <script src="./game.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 104" role="img" aria-label="polished snowmobile helper">
+  <defs>
+    <linearGradient id="body" x1="35" x2="139" y1="35" y2="72" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff8c69"/><stop offset=".45" stop-color="#f0444f"/><stop offset="1" stop-color="#b8203c"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="69" x2="128" y1="18" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f7fdff"/><stop offset="1" stop-color="#8bdcf4"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-35%" width="150%" height="175%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#0f2a40" flood-opacity=".26"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M17 84c36 12 78 12 124 0" fill="none" stroke="#17314a" stroke-width="11"/>
+    <path d="M20 81c35 11 75 11 120 1" fill="none" stroke="#42c5ef" stroke-width="8"/>
+    <path d="M34 61c12-21 34-31 64-26 19 3 34 13 42 31-34 17-70 18-106-5Z" fill="url(#body)" stroke-width="5"/>
+    <path d="M68 35c8-15 24-21 45-18l15 23" fill="url(#glass)" stroke-width="5"/>
+    <path d="M47 57c22 7 50 8 84 1" fill="none" stroke="#ffb09e" stroke-width="4" opacity=".9"/>
+    <path d="M37 61h105M106 36l29-5" fill="none" stroke-width="5"/>
+    <circle cx="51" cy="70" r="12" fill="#243f60" stroke-width="4"/>
+    <circle cx="116" cy="69" r="12" fill="#243f60" stroke-width="4"/>
+    <circle cx="51" cy="70" r="5" fill="#8bdcf4" stroke-width="3"/>
+    <circle cx="116" cy="69" r="5" fill="#8bdcf4" stroke-width="3"/>
+    <path d="M28 82h118" fill="none" stroke="#fff3cf" stroke-width="3"/>
+  </g>
+</svg>

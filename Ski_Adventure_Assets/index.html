@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ski Adventure Assets</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="shell">
+    <section class="hero">
+      <p class="eyebrow">KIDVIBE Original Asset Pack</p>
+      <h1>Ski Adventure Assets</h1>
+      <p>
+        原创透明背景 SVG 素材包：滑雪主角、动物助力、收集物、障碍物、雪坡场景和 UI 图标。
+        Demo 会使用相对路径引用这些素材。
+      </p>
+    </section>
+
+    <section class="asset-grid" id="asset-grid" aria-label="素材清单"></section>
+  </main>
+
+  <script>
+    const groups = [
+      ["characters", ["skier_idle", "skier_crouch", "skier_jump", "skier_tumble"]],
+      ["helpers", ["penguin_slide", "yeti_runner", "eagle_glider", "snowmobile"]],
+      ["items", ["star_coin", "hot_cocoa", "boost_flag"]],
+      ["obstacles", ["rock", "stump", "ice_spike"]],
+      ["scenery", ["cabin", "pine_tree", "mountain_back", "snow_ridge", "avalanche_wall", "cloud"]],
+      ["ui", ["tap_icon", "distance_badge"]],
+    ];
+
+    const grid = document.querySelector("#asset-grid");
+    for (const [folder, names] of groups) {
+      const section = document.createElement("section");
+      section.className = "group";
+      section.innerHTML = `<h2>${folder}</h2>`;
+      const list = document.createElement("div");
+      list.className = "cards";
+      for (const name of names) {
+        const path = `./${folder}/${name}.svg`;
+        const card = document.createElement("article");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="preview"><img src="${path}" alt="${name}" /></div>
+          <strong>${name}.svg</strong>
+          <code>${path}</code>
+        `;
+        list.appendChild(card);
+      }
+      section.appendChild(list);
+      grid.appendChild(section);
+    }
+  </script>
+</body>
+</html>

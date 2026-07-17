@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="polished penguin slide helper">
+  <defs>
+    <radialGradient id="belly" cx="45%" cy="38%" r="70%">
+      <stop stop-color="#ffffff"/><stop offset=".72" stop-color="#edf8ff"/><stop offset="1" stop-color="#cfe5f2"/>
+    </radialGradient>
+    <linearGradient id="coat" x1="38" x2="94" y1="24" y2="108" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#385d80"/><stop offset=".55" stop-color="#1f405e"/><stop offset="1" stop-color="#112b43"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#0f2a40" flood-opacity=".25"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22 100c24 13 55 13 88-2" fill="none" stroke="#17314a" stroke-width="10"/>
+    <path d="M26 98c24 11 51 11 81-1" fill="none" stroke="#42c5ef" stroke-width="7"/>
+    <ellipse cx="68" cy="65" rx="35" ry="43" fill="url(#coat)" stroke-width="5"/>
+    <ellipse cx="70" cy="76" rx="23" ry="29" fill="url(#belly)" stroke-width="4"/>
+    <path d="M43 52c8-9 17-13 28-13 11 0 21 4 30 13" fill="none" stroke="#547da1" stroke-width="5" opacity=".7"/>
+    <circle cx="56" cy="40" r="6" fill="#17314a" stroke="none"/>
+    <circle cx="80" cy="40" r="6" fill="#17314a" stroke="none"/>
+    <circle cx="58" cy="38" r="2" fill="#fff" stroke="none"/>
+    <circle cx="82" cy="38" r="2" fill="#fff" stroke="none"/>
+    <path d="M63 49l12 1-6 9Z" fill="#ffb943" stroke-width="3"/>
+    <path d="M34 65c-11 7-20 9-29 7M98 63c10 5 18 6 26 4" fill="none" stroke-width="6"/>
+    <path d="M55 105l-12 9M79 105l14 8" fill="none" stroke="#ffb943" stroke-width="6"/>
+  </g>
+</svg>

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="polished arcade skier crouch">
+  <defs>
+    <linearGradient id="board" x1="17" x2="116" y1="98" y2="111" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffcf5f"/><stop offset=".5" stop-color="#ff8031"/><stop offset="1" stop-color="#d94a2c"/>
+    </linearGradient>
+    <linearGradient id="suit" x1="43" x2="100" y1="55" y2="93" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#74e3ff"/><stop offset=".55" stop-color="#248bd5"/><stop offset="1" stop-color="#0d5e9f"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="47" x2="75" y1="31" y2="61" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffe6b7"/><stop offset="1" stop-color="#e99a5d"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#0f2a40" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 105c31 12 66 12 100 0" fill="none" stroke="#17314a" stroke-width="10"/>
+    <path d="M18 102c31 10 63 10 96 0" fill="none" stroke="url(#board)" stroke-width="7"/>
+    <path d="M43 68c15-18 36-21 59-7 1 13-10 25-30 31-19 0-30-8-29-24Z" fill="url(#suit)" stroke-width="5"/>
+    <path d="M56 65c13-6 25-5 37 1-4 7-11 13-22 17-9-1-14-7-15-18Z" fill="#9ff0ff" opacity=".55" stroke="none"/>
+    <path d="M41 68c17 5 35 4 53-2" fill="none" stroke="#f0444f" stroke-width="9"/>
+    <circle cx="58" cy="45" r="17" fill="url(#skin)" stroke-width="5"/>
+    <path d="M41 43c7-15 23-19 38-7-12 0-21 2-31 8l29 2c-5 10-13 15-23 15-9 0-14-7-13-18Z" fill="#263f63" stroke-width="4"/>
+    <circle cx="66" cy="47" r="3" fill="#17314a" stroke="none"/>
+    <path d="M69 56c4 1 8 0 11-3" fill="none" stroke-width="3"/>
+    <path d="M92 73c11 6 18 14 22 25M52 85c-9 1-18 7-27 19M73 91l22 12" fill="none" stroke-width="6"/>
+    <path d="M22 108c23 7 57 8 91 0" fill="none" stroke="#ffffff" stroke-width="3" opacity=".55"/>
+  </g>
+</svg>

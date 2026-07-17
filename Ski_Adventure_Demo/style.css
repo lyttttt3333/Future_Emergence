@@ -1,0 +1,169 @@
+:root {
+  color-scheme: light;
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background: #102238;
+  color: #16304d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 16% 10%, rgba(118, 229, 255, 0.34), transparent 30rem),
+    radial-gradient(circle at 86% 18%, rgba(255, 214, 92, 0.28), transparent 28rem),
+    radial-gradient(circle at 50% 100%, rgba(255,255,255,0.22), transparent 24rem),
+    linear-gradient(135deg, #0b1e34 0%, #134f78 48%, #ecfbff 100%);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: auto auto -14rem -8rem;
+  width: 42rem;
+  height: 22rem;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.2);
+  filter: blur(18px);
+  pointer-events: none;
+}
+
+body::after {
+  inset: -12rem -10rem auto auto;
+  background: rgba(126, 224, 255, 0.18);
+}
+
+.game-shell {
+  width: min(1280px, calc(100vw - 20px));
+  margin: 0 auto;
+  padding: 12px 0 24px;
+}
+
+.intro {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 18px;
+  color: white;
+  margin-bottom: 10px;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: #8fe6ff;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(30px, 5vw, 60px);
+  letter-spacing: -0.07em;
+}
+
+.intro p:last-child {
+  max-width: 520px;
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: rgba(255,255,255,0.83);
+}
+
+.stage-card {
+  border-radius: 24px;
+  padding: 10px;
+  background:
+    linear-gradient(145deg, rgba(255,255,255,0.38), rgba(255,255,255,0.12)),
+    rgba(255,255,255,0.16);
+  border: 1px solid rgba(255,255,255,0.38);
+  box-shadow:
+    0 30px 90px rgba(0, 16, 32, 0.42),
+    inset 0 1px 0 rgba(255,255,255,0.45);
+  backdrop-filter: blur(14px);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: min(calc(100vh - 150px), calc((100vw - 40px) * 9 / 16));
+  min-height: 480px;
+  border-radius: 18px;
+  background: #dff7ff;
+  touch-action: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,0.55),
+    inset 0 -40px 90px rgba(32, 137, 188, 0.12);
+}
+
+.hud-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.hud-help span,
+.asset-note {
+  border: 1px solid rgba(255,255,255,0.26);
+  background: rgba(255,255,255,0.86);
+  border-radius: 999px;
+  padding: 8px 11px;
+  font-weight: 800;
+  box-shadow: 0 12px 30px rgba(0, 22, 42, 0.12);
+}
+
+.asset-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  border-radius: 24px;
+}
+
+.asset-note code {
+  border-radius: 999px;
+  padding: 8px 11px;
+  background: rgba(22, 48, 77, 0.08);
+  color: #315d7d;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 680px) {
+  .game-shell {
+    width: min(100vw - 10px, 1280px);
+    padding-top: 8px;
+  }
+
+  .intro {
+    display: block;
+  }
+
+  .eyebrow {
+    font-size: 11px;
+  }
+
+  .intro p:last-child {
+    margin-top: 4px;
+  }
+
+  .stage-card {
+    padding: 6px;
+    border-radius: 16px;
+  }
+
+  canvas {
+    min-height: 0;
+    height: calc(100vh - 160px);
+    border-radius: 12px;
+  }
+}

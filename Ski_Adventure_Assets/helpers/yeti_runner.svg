@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="polished yeti runner helper">
+  <defs>
+    <radialGradient id="fur" cx="42%" cy="28%" r="76%">
+      <stop stop-color="#ffffff"/><stop offset=".58" stop-color="#e9f8ff"/><stop offset="1" stop-color="#b8dcec"/>
+    </radialGradient>
+    <linearGradient id="face" x1="49" x2="86" y1="49" y2="82" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f0d4b6"/><stop offset="1" stop-color="#c68f68"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#0f2a40" flood-opacity=".24"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 51c-8 7-11 15-9 27 4 21 21 34 44 34 25 0 43-14 44-36 1-12-4-22-13-29" fill="url(#fur)" stroke-width="5"/>
+    <path d="M44 39c8-16 29-23 46-11 14 10 17 27 10 42-16-11-39-13-67 2-5-12-1-24 11-33Z" fill="url(#fur)" stroke-width="5"/>
+    <path d="M51 56c8-10 26-11 35 0 2 11-4 23-18 25-13-2-20-14-17-25Z" fill="url(#face)" stroke-width="4"/>
+    <path d="M43 43l-10-19M86 37l12-19" fill="none" stroke-width="7"/>
+    <path d="M43 31c5 2 8 5 10 10M85 35c2-6 7-10 13-12" fill="none" stroke="#ffffff" stroke-width="4" opacity=".75"/>
+    <circle cx="56" cy="61" r="4" fill="#17314a" stroke="none"/>
+    <circle cx="79" cy="61" r="4" fill="#17314a" stroke="none"/>
+    <path d="M62 74c6 4 13 4 19 0" fill="none" stroke-width="4"/>
+    <path d="M31 74c-12 5-20 13-24 25M100 72c13 3 21 10 25 21M48 104l-10 16M82 104l14 15" fill="none" stroke-width="7"/>
+    <path d="M40 91c16 8 35 8 55 0M39 80c6 3 13 5 21 5M78 85c8-1 15-3 21-7" fill="none" stroke="#bddded" stroke-width="4"/>
+  </g>
+</svg>

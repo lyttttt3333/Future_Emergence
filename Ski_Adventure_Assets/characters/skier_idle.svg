@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="polished arcade skier idle">
+  <defs>
+    <linearGradient id="board" x1="20" x2="112" y1="97" y2="112" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffcc52"/>
+      <stop offset=".45" stop-color="#ff7b2f"/>
+      <stop offset="1" stop-color="#e14e2a"/>
+    </linearGradient>
+    <linearGradient id="suit" x1="54" x2="92" y1="47" y2="91" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#63d6ff"/>
+      <stop offset=".5" stop-color="#2397df"/>
+      <stop offset="1" stop-color="#1167a9"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="55" x2="82" y1="16" y2="46" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffe6b7"/>
+      <stop offset="1" stop-color="#e99a5d"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#0f2a40" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 104c29 11 65 11 97-2" fill="none" stroke="#17314a" stroke-width="10"/>
+    <path d="M21 102c30 10 62 10 92-1" fill="none" stroke="url(#board)" stroke-width="7"/>
+    <path d="M25 100c25 7 53 7 83-1" fill="none" stroke="#ffe59a" stroke-width="2.5"/>
+    <path d="M59 49c-9 12-11 25-7 36 4 10 14 16 29 17" fill="none" stroke="#17314a" stroke-width="9"/>
+    <path d="M54 51c14-12 32-12 45 2 2 17-8 31-25 39-18-3-28-18-20-41Z" fill="url(#suit)" stroke-width="5"/>
+    <path d="M62 53c8-4 19-3 28 3-2 10-9 19-21 25-9-5-12-15-7-28Z" fill="#8de9ff" opacity=".55" stroke="none"/>
+    <path d="M40 51c13 6 28 7 45 3" fill="none" stroke="#f0444f" stroke-width="9"/>
+    <path d="M45 48c7 4 17 6 30 6" fill="none" stroke="#ffb1a8" stroke-width="3"/>
+    <circle cx="66" cy="29" r="18" fill="url(#skin)" stroke-width="5"/>
+    <path d="M48 27c6-15 24-21 39-8-11-1-20 1-29 7l30 3c-5 11-14 17-25 17-11 0-17-7-15-19Z" fill="#263f63" stroke-width="4"/>
+    <path d="M50 27c10-7 23-10 36-4" fill="none" stroke="#57769d" stroke-width="3" opacity=".9"/>
+    <circle cx="73" cy="31" r="3" fill="#17314a" stroke="none"/>
+    <path d="M75 41c4 1 8 0 11-4" fill="none" stroke-width="3"/>
+    <path d="M83 59c13 7 23 15 31 26" fill="none" stroke-width="6"/>
+    <path d="M51 73c-12 7-21 17-27 31" fill="none" stroke-width="6"/>
+    <path d="M81 93l19 10M54 89l-17 13" fill="none" stroke-width="6"/>
+    <path d="M24 108c20 7 57 9 92 0" fill="none" stroke="#ffffff" stroke-width="3" opacity=".55"/>
+  </g>
+</svg>

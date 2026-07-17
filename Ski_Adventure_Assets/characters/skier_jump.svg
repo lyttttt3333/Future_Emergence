@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="polished arcade skier jump">
+  <defs>
+    <linearGradient id="board" x1="25" x2="111" y1="102" y2="83" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffcf5f"/><stop offset=".5" stop-color="#ff8031"/><stop offset="1" stop-color="#d94a2c"/>
+    </linearGradient>
+    <linearGradient id="suit" x1="55" x2="99" y1="46" y2="89" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#74e3ff"/><stop offset=".55" stop-color="#248bd5"/><stop offset="1" stop-color="#0d5e9f"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="57" x2="86" y1="14" y2="45" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffe6b7"/><stop offset="1" stop-color="#e99a5d"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#0f2a40" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M28 105c27-1 55-8 83-22" fill="none" stroke="#17314a" stroke-width="10"/>
+    <path d="M30 102c26-2 52-9 79-22" fill="none" stroke="url(#board)" stroke-width="7"/>
+    <path d="M59 49c-12 12-16 28-10 45" fill="none" stroke="#17314a" stroke-width="9"/>
+    <path d="M55 48c16-13 34-11 48 5 0 16-10 29-29 36-18-4-26-18-19-41Z" fill="url(#suit)" stroke-width="5"/>
+    <path d="M65 51c9-4 19-2 30 5-3 10-10 19-22 24-9-5-12-15-8-29Z" fill="#9ff0ff" opacity=".55" stroke="none"/>
+    <path d="M44 51c14 7 28 9 42 6" fill="none" stroke="#f0444f" stroke-width="9"/>
+    <circle cx="69" cy="28" r="18" fill="url(#skin)" stroke-width="5"/>
+    <path d="M50 26c8-16 25-20 40-7-13-1-22 1-30 8l32 2c-6 10-14 16-26 16-11 0-17-7-16-19Z" fill="#263f63" stroke-width="4"/>
+    <circle cx="77" cy="30" r="3" fill="#17314a" stroke="none"/>
+    <path d="M79 40c4 1 8 0 11-4" fill="none" stroke-width="3"/>
+    <path d="M92 61c13-1 24-8 33-18M51 73c-12-2-24-8-35-18M75 86l21 6M52 88l-20 12" fill="none" stroke-width="6"/>
+    <path d="M88 17l8-6M103 37l12-2M22 50l-10-6" stroke="#fff1a3" stroke-width="5"/>
+  </g>
+</svg>

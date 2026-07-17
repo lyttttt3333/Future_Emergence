@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="polished star coin">
+  <defs>
+    <radialGradient id="gold" cx="36%" cy="28%" r="72%">
+      <stop stop-color="#fff8b5"/><stop offset=".48" stop-color="#ffd354"/><stop offset="1" stop-color="#f08a22"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#ffe45c" flood-opacity=".75"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#613c12" flood-opacity=".25"/>
+    </filter>
+  </defs>
+  <g filter="url(#glow)" stroke="#17314a" stroke-linejoin="round">
+    <path d="M48 8l11 25 27 3-20 18 6 27-24-14-24 14 6-27-20-18 27-3Z" fill="url(#gold)" stroke-width="5"/>
+    <circle cx="48" cy="48" r="18" fill="#fff1a6" stroke-width="4"/>
+    <path d="M39 45c4 5 10 7 18 3" fill="none" stroke-width="4" stroke-linecap="round"/>
+    <path d="M34 29l7-9M65 23l4 10M69 64l10 6" fill="none" stroke="#fff9cf" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

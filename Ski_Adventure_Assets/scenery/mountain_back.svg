@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160" role="img" aria-label="polished distant mountains">
+  <defs>
+    <linearGradient id="mount" x1="44" x2="270" y1="30" y2="142" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bee9fb"/><stop offset=".55" stop-color="#7ab8d8"/><stop offset="1" stop-color="#4d82aa"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#17314a" stroke-linejoin="round">
+    <path d="M4 138 78 34l45 63 51-76 57 82 39-49 46 84Z" fill="url(#mount)" stroke-width="5"/>
+    <path d="M78 34 58 87l35-19 30 29M174 21l-16 48 34-19 39 53M270 54l-18 37 24-10 40 57" fill="#f7fbff" stroke-width="4"/>
+    <path d="M96 72c22 20 43 34 64 41M197 58c20 29 44 51 72 66" fill="none" stroke="#6ba8ce" stroke-width="4" opacity=".7"/>
+    <path d="M5 138h310" fill="none" stroke="#f7fbff" stroke-width="8"/>
+  </g>
+</svg>

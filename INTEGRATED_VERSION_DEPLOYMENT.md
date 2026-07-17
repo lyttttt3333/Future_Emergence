@@ -2,6 +2,116 @@
 
 这份文档是给“新电脑第一次部署”的人看的。重点不是解释所有代码，而是让人能把 KIDVIBE 的 Home 入口、网页制作平台、小程序制作平台、知识图谱、Agent Workflow 和马里奥 Demo 跑起来。
 
+## 0. Windows 裸机一键部署入口（推荐给普通使用者）
+
+如果部署者是 Windows 电脑，默认假设他什么都没有：
+
+- 没有 Node
+- 没有 npm
+- 没有 Python
+- 没有 tmux
+- 没有 Claude Code CLI / Harness
+- 没有 WSL Ubuntu
+
+请让他先下载或解压整个 KIDVIBE 项目，然后在项目根目录打开 PowerShell，执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows-one-click-install-cn.ps1
+```
+
+这条命令会做这些事：
+
+1. 检查 Windows 是否安装 WSL。
+2. 如果没有 WSL，会安装 Ubuntu，并提示重启和初始化用户名密码。
+3. 进入 Ubuntu 后安装 `git`、`curl`、`Python`、`tmux`。
+4. 从国内镜像下载 Linux 版 Node.js 22，因此不要求 Windows 预装 npm。
+5. 配置 npm 镜像：`https://registry.npmmirror.com`。
+6. 通过 npm 镜像安装 Claude Code CLI / Harness。
+7. 配置 pip 镜像。
+8. 安装 `home`、`web`、`mini-program`、`knowledge-graph`、`agent-workflow` 的 npm 依赖。
+9. 安装 Web / Mini 的 Python 后端依赖。
+10. 创建 `.env` 模板。
+11. 启动所有本地服务。
+
+如果第一次运行时 Windows 提示需要重启，重启后：
+
+1. 从开始菜单打开一次 Ubuntu。
+2. 设置 Ubuntu 用户名和密码。
+3. 回到 KIDVIBE 项目根目录，再执行同一条命令：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows-one-click-install-cn.ps1
+```
+
+### 0.1 一键部署时顺便注入 DeepSeek API Key
+
+如果已经有 DeepSeek Key，可以在同一个 PowerShell 窗口执行：
+
+```powershell
+$env:DEEPSEEK_API_KEY="你的DeepSeekKey"; powershell -ExecutionPolicy Bypass -File .\scripts\windows-one-click-install-cn.ps1
+```
+
+脚本会自动把 Key 写入：
+
+```text
+web/backend/.env
+mini-program/backend/.env
+agent-workflow/.env.local
+```
+
+### 0.2 一键部署时顺便注入 Kimi API Key
+
+如果使用 Kimi Code：
+
+```powershell
+$env:KIMI_API_KEY="你的KimiKey"; powershell -ExecutionPolicy Bypass -File .\scripts\windows-one-click-install-cn.ps1
+```
+
+### 0.3 日常启动和停止
+
+第一次部署完成后，日常启动不需要再安装依赖。进入 Ubuntu，在项目目录执行：
+
+```bash
+bash scripts/start-all.sh
+```
+
+停止全部服务：
+
+```bash
+bash scripts/stop-all.sh
+```
+
+如果部署在服务器上，或者要让同一局域网 / ZeroTier 里的其它电脑访问，可以指定公开访问地址：
+
+```bash
+PUBLIC_HOST=你的服务器IP或域名 bash scripts/start-all.sh
+```
+
+例如：
+
+```bash
+PUBLIC_HOST=192.168.31.248 bash scripts/start-all.sh
+```
+
+### 0.4 中国大陆网络环境说明
+
+本项目使用 Claude Code CLI 作为本地 Agent Harness。它负责本地读写文件、执行命令、组织 coding workflow；模型请求通过 `.env` 指向 DeepSeek / Kimi 等 Anthropic-compatible API，并不要求使用 Anthropic 官方模型。
+
+中国大陆网络环境下，不推荐使用：
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+推荐使用 npm 镜像安装 Harness：
+
+```bash
+npm config set registry https://registry.npmmirror.com
+npm install -g @anthropic-ai/claude-code
+```
+
+上面的一键脚本已经内置这套逻辑。
+
 > 最重要的两个点：
 >
 > 1. `tmux` 是网页制作 / 小程序制作平台运行 Claude Code 的核心依赖。
@@ -19,6 +129,9 @@
 | `knowledge-graph/` | 知识图谱页面 | `3300` |
 | `agent-workflow/` | Agent Workflow / 知识卡片案例展示 | `3600` |
 | `Mario_Game_Demo/` | 原本的马里奥 Demo 静态网页 | `3900` |
+| `Ski_Adventure_Assets/` | 原创滑雪主题透明 SVG 素材包 | `4000/Ski_Adventure_Assets/` |
+| `Ski_Adventure_Demo/` | 使用原创素材搭建的滑雪逃脱 Demo | `4000/Ski_Adventure_Demo/` |
+| `FPS_Room_Shooter_Demo/` | 第一视角房间射击训练 Demo | `4000/FPS_Room_Shooter_Demo/` |
 
 所以本地完整预览时，通常要开多个终端，把这些服务分别启动。Home 只是把它们组织到一个入口里。
 
@@ -115,6 +228,8 @@ cd mini-program && npm install && cd ..
 cd knowledge-graph && npm install && cd ..
 cd agent-workflow && npm install && cd ..
 ```
+
+滑雪素材包、滑雪 Demo 和 FPS Demo 是静态目录，不需要 `npm install`。
 
 ### 3.5 安装 Python 后端依赖
 
@@ -422,7 +537,24 @@ cd Mario_Game_Demo
 python3 -m http.server 3900
 ```
 
-### 6.8 启动 Home 入口
+### 6.8 启动滑雪素材包、滑雪 Demo 和 FPS Demo
+
+滑雪素材包、滑雪 Demo 和 FPS Demo 都可以从 KIDVIBE 仓库根目录启动一个静态服务：
+
+```bash
+cd /Users/yitongli/Documents/kid_vibe
+python3 -m http.server 4000
+```
+
+打开：
+
+```text
+http://localhost:4000/Ski_Adventure_Assets/
+http://localhost:4000/Ski_Adventure_Demo/
+http://localhost:4000/FPS_Room_Shooter_Demo/
+```
+
+### 6.9 启动 Home 入口
 
 ```bash
 cd home

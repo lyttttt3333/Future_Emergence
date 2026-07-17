@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FPS Room Shooter Demo</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="shell">
+    <section class="intro compact">
+      <p class="eyebrow">KIDVIBE Original Game Demo</p>
+      <h1>FPS Room Shooter</h1>
+      <p>点击画面进入鼠标控制。WASD 移动，左键射击机器人靶机。</p>
+    </section>
+
+    <section class="stage-card">
+      <canvas id="game" width="960" height="540" aria-label="FPS room shooter canvas"></canvas>
+      <div class="toolbar">
+        <span>点击画面锁定鼠标</span>
+        <span>WASD 移动</span>
+        <span>左键 / 空格射击</span>
+        <span>R 重开</span>
+      </div>
+    </section>
+  </main>
+
+  <script src="./game.js"></script>
+</body>
+</html>

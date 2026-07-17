@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 144" role="img" aria-label="polished snowy pine tree">
+  <defs>
+    <linearGradient id="pine" x1="39" x2="93" y1="14" y2="101" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38a87b"/><stop offset=".55" stop-color="#20745b"/><stop offset="1" stop-color="#0f4d42"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#0f2a40" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke="#17314a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M57 96h14v35H57Z" fill="#8e5937" stroke-width="5"/>
+    <path d="M64 8l-35 47h20L22 91h84L79 55h20Z" fill="url(#pine)" stroke-width="5"/>
+    <path d="M48 48c10 3 20 2 31-3M42 75c16 5 32 4 48-2" fill="none" stroke="#58bd91" stroke-width="4" opacity=".7"/>
+    <path d="M39 52c18 8 36 8 54 0M31 90c23 9 45 9 68 0" fill="none" stroke="#f7fbff" stroke-width="8"/>
+    <path d="M30 132h70" fill="none" stroke="#f7fbff" stroke-width="8"/>
+  </g>
+</svg>
