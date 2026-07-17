@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08100d" />
+    <title>三角洲行动 · 封锁区演练</title>
+    <script type="module" crossorigin src="./assets/index-CD4ONeWy.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BLnO07wz.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <div id="start-screen" class="screen active">
+        <div class="scanline"></div>
+        <div class="brand-mark"><i></i><i></i><i></i></div>
+        <p class="eyebrow">G.T.I. // TACTICAL TRAINING</p>
+        <h1>三角洲行动</h1>
+        <div class="title-rule"><span>封锁区演练</span></div>
+        <p class="briefing">清除区域内的全部敌对人机，并在交火中保持生存。</p>
+        <button id="deploy-btn" class="primary-btn"><span>开始部署</span><b>ENTER</b></button>
+        <div class="controls-grid">
+          <div><kbd>WASD</kbd><span>移动</span></div>
+          <div><kbd>鼠标</kbd><span>观察</span></div>
+          <div><kbd>左键</kbd><span>射击</span></div>
+          <div><kbd>右键</kbd><span>瞄准</span></div>
+          <div><kbd>Shift</kbd><span>冲刺</span></div>
+          <div><kbd>R</kbd><span>换弹</span></div>
+        </div>
+        <p class="footnote">点击部署后锁定鼠标 · ESC 暂停</p>
+      </div>
+
+      <div id="pause-screen" class="screen pause-screen">
+        <p class="eyebrow">OPERATION SUSPENDED</p>
+        <h2>行动暂停</h2>
+        <button id="resume-btn" class="primary-btn"><span>返回战场</span><b>ESC</b></button>
+        <button id="restart-pause-btn" class="ghost-btn">重新部署</button>
+      </div>
+
+      <div id="end-screen" class="screen end-screen">
+        <p id="end-eyebrow" class="eyebrow">AREA SECURED</p>
+        <h2 id="end-title">任务完成</h2>
+        <p id="end-subtitle" class="briefing">封锁区内敌对单位已全部清除。</p>
+        <div class="end-stats">
+          <div><strong id="stat-kills">0</strong><span>歼敌</span></div>
+          <div><strong id="stat-shots">0</strong><span>射击</span></div>
+          <div><strong id="stat-accuracy">0%</strong><span>命中率</span></div>
+          <div><strong id="stat-time">00:00</strong><span>用时</span></div>
+        </div>
+        <button id="restart-btn" class="primary-btn"><span>再次部署</span><b>ENTER</b></button>
+      </div>
+
+      <div id="hud" class="hud hidden">
+        <div class="top-bar">
+          <div class="mission-card">
+            <span class="mission-label">当前任务</span>
+            <strong>清剿封锁区</strong>
+            <div class="objective-progress"><i id="objective-fill"></i></div>
+            <small><b id="enemy-count">0</b> 个敌对单位残留</small>
+          </div>
+          <div class="sector"><span>区域</span><strong>C-07</strong></div>
+        </div>
+
+        <div id="kill-feed" class="kill-feed"></div>
+        <div id="interaction" class="interaction"></div>
+        <div id="crosshair" class="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+        <div id="hitmarker" class="hitmarker"><i></i><i></i><i></i><i></i></div>
+        <div id="damage-direction" class="damage-direction">⌄</div>
+        <div id="damage-vignette" class="damage-vignette"></div>
+        <div id="muzzle-flash-ui" class="muzzle-flash-ui"></div>
+
+        <div class="bottom-left">
+          <div class="operator-line"><span class="operator-icon">01</span><strong>突击兵</strong><small>G.T.I.</small></div>
+          <div class="health-row">
+            <div class="health-value"><span>HP</span><strong id="health-number">100</strong></div>
+            <div class="health-track"><i id="health-fill"></i></div>
+          </div>
+          <div class="status-row"><span id="armor-status">▰ 护甲完好</span><span id="stance-status">站立</span></div>
+        </div>
+
+        <div class="bottom-center">
+          <div id="sprint-indicator" class="sprint-indicator"><i></i><span>冲刺</span></div>
+        </div>
+
+        <div class="bottom-right">
+          <div class="weapon-name"><span>突击步枪</span><strong>CAR-15</strong><small>AUTO</small></div>
+          <div class="ammo-row"><strong id="ammo-current">30</strong><span>/</span><b id="ammo-reserve">120</b></div>
+          <div class="ammo-track" id="ammo-track"></div>
+          <div class="equipment"><span><b>G</b> M67 × 2</span><span><b>V</b> 医疗包</span></div>
+        </div>
+
+        <canvas id="minimap" width="180" height="180"></canvas>
+        <div id="reload-prompt" class="reload-prompt"><kbd>R</kbd> 更换弹匣</div>
+      </div>
+
+      <div class="rotate-notice">请横屏游玩以获得最佳体验</div>
+    </div>
+  </body>
+</html>

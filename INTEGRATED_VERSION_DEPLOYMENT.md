@@ -130,9 +130,8 @@ npm install -g @anthropic-ai/claude-code
 | `agent-workflow/` | Agent Workflow / 知识卡片案例展示 | `3600` |
 | `memory-system/` | 个人知识库 / 联想记忆教练 | `8765` |
 | `Mario_Game_Demo/` | 原本的马里奥 Demo 静态网页 | `3900` |
-| `Ski_Adventure_Assets/` | 原创滑雪主题透明 SVG 素材包 | `4000/Ski_Adventure_Assets/` |
-| `Ski_Adventure_Demo/` | 使用原创素材搭建的滑雪逃脱 Demo | `4000/Ski_Adventure_Demo/` |
-| `FPS_Room_Shooter_Demo/` | 第一视角房间射击训练 Demo | `4000/FPS_Room_Shooter_Demo/` |
+| `Eggs_Party_Demo/` | 蛋仔派对 | `4000/Eggs_Party_Demo/` |
+| `Triangle_Action_Demo/` | 三角洲行动 | `4000/Triangle_Action_Demo/` |
 
 所以本地完整预览时，通常要开多个终端，把这些服务分别启动。Home 只是把它们组织到一个入口里。
 
@@ -230,7 +229,7 @@ cd knowledge-graph && npm install && cd ..
 cd agent-workflow && npm install && cd ..
 ```
 
-滑雪素材包、滑雪 Demo 和 FPS Demo 是静态目录，不需要 `npm install`。
+蛋仔派对和三角洲行动是静态目录，不需要 `npm install`。
 
 ### 3.5 安装 Python 后端依赖
 
@@ -558,9 +557,9 @@ cd Mario_Game_Demo
 python3 -m http.server 3900
 ```
 
-### 6.9 启动滑雪素材包、滑雪 Demo 和 FPS Demo
+### 6.9 启动蛋仔派对和三角洲行动
 
-滑雪素材包、滑雪 Demo 和 FPS Demo 都可以从 KIDVIBE 仓库根目录启动一个静态服务：
+蛋仔派对和三角洲行动都可以从 KIDVIBE 仓库根目录启动一个静态服务：
 
 ```bash
 cd /Users/yitongli/Documents/kid_vibe
@@ -570,9 +569,8 @@ python3 -m http.server 4000
 打开：
 
 ```text
-http://localhost:4000/Ski_Adventure_Assets/
-http://localhost:4000/Ski_Adventure_Demo/
-http://localhost:4000/FPS_Room_Shooter_Demo/
+http://localhost:4000/Eggs_Party_Demo/
+http://localhost:4000/Triangle_Action_Demo/
 ```
 
 ### 6.10 启动 Home 入口

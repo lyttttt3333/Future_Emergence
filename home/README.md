@@ -10,9 +10,8 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 - `agent-workflow`：Agent Workflow 知识案例 / 知识卡片展示
 - `memory-system`：个人知识库 / 联想记忆教练
 - `Mario_Game_Demo`：KIDVIBE 原本的经典马里奥游戏网页
-- `Ski_Adventure_Assets`：原创滑雪主题透明 SVG 素材包
-- `Ski_Adventure_Demo`：使用原创素材搭建的滑雪逃脱 Demo
-- `FPS_Room_Shooter_Demo`：第一视角房间射击训练 Demo
+- `Eggs_Party_Demo`：蛋仔派对
+- `Triangle_Action_Demo`：三角洲行动
 
 ## 当前架构说明
 
@@ -25,7 +24,7 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 - Agent Workflow 运行在 `3600`
 - 个人知识库 / 联想记忆教练运行在 `8765`
 - 原始马里奥 Demo 是静态网页，可以用任意静态服务器运行在 `3900`
-- 滑雪素材包、滑雪 Demo 和 FPS Demo 可以从 KIDVIBE 根目录启动静态服务，运行在 `4000`
+- 蛋仔派对和三角洲行动可以从 KIDVIBE 根目录启动静态服务，运行在 `4000`
 
 所以在本地开发阶段，如果只是点链接访问完整功能，相关子项目需要分别启动。
 
@@ -70,9 +69,8 @@ NEXT_PUBLIC_KNOWLEDGE_GRAPH_URL=http://localhost:3300
 NEXT_PUBLIC_AGENT_WORKFLOW_URL=http://localhost:3600
 NEXT_PUBLIC_MEMORY_SYSTEM_URL=http://localhost:8765
 NEXT_PUBLIC_MARIO_DEMO_URL=http://localhost:3900
-NEXT_PUBLIC_SKI_ADVENTURE_ASSETS_URL=http://localhost:4000/Ski_Adventure_Assets/
-NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL=http://localhost:4000/Ski_Adventure_Demo/
-NEXT_PUBLIC_FPS_ROOM_SHOOTER_URL=http://localhost:4000/FPS_Room_Shooter_Demo/
+NEXT_PUBLIC_EGGS_PARTY_DEMO_URL=http://localhost:4000/Eggs_Party_Demo/
+NEXT_PUBLIC_TRIANGLE_ACTION_DEMO_URL=http://localhost:4000/Triangle_Action_Demo/
 ```
 
 线上部署主页时，把这些变量改成对应平台或作品的生产地址即可。
