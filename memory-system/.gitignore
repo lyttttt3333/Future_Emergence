@@ -1,0 +1,12 @@
+config.json
+history.json
+__pycache__/
+*.pyc
+.agents/
+.env
+.env.*
+*.log
+.venv/
+venv/
+node_modules/
+.DS_Store

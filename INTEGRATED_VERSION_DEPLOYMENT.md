@@ -28,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\windows-one-click-install-cn.
 5. 配置 npm 镜像：`https://registry.npmmirror.com`。
 6. 通过 npm 镜像安装 Claude Code CLI / Harness。
 7. 配置 pip 镜像。
-8. 安装 `home`、`web`、`mini-program`、`knowledge-graph`、`agent-workflow` 的 npm 依赖。
+8. 安装 `home`、`web`、`mini-program`、`knowledge-graph`、`agent-workflow` 的 npm 依赖；`memory-system` 是 Python 标准库服务，不需要 npm 依赖。
 9. 安装 Web / Mini 的 Python 后端依赖。
 10. 创建 `.env` 模板。
 11. 启动所有本地服务。
@@ -128,6 +128,7 @@ npm install -g @anthropic-ai/claude-code
 | `mini-program/` | 小程序制作平台 | 前端 `3100`，后端 `8100` |
 | `knowledge-graph/` | 知识图谱页面 | `3300` |
 | `agent-workflow/` | Agent Workflow / 知识卡片案例展示 | `3600` |
+| `memory-system/` | 个人知识库 / 联想记忆教练 | `8765` |
 | `Mario_Game_Demo/` | 原本的马里奥 Demo 静态网页 | `3900` |
 | `Ski_Adventure_Assets/` | 原创滑雪主题透明 SVG 素材包 | `4000/Ski_Adventure_Assets/` |
 | `Ski_Adventure_Demo/` | 使用原创素材搭建的滑雪逃脱 Demo | `4000/Ski_Adventure_Demo/` |
@@ -530,14 +531,34 @@ cd agent-workflow
 npm run dev -- --host localhost --port 3600
 ```
 
-### 6.7 启动马里奥 Demo
+### 6.7 启动个人知识库 / 联想记忆教练
+
+```bash
+cd memory-system
+python3 app.py 8765
+```
+
+打开：
+
+```text
+http://localhost:8765
+```
+
+如果要让同一局域网或临时公网 tunnel 访问，可以这样启动：
+
+```bash
+cd memory-system
+MEMORY_SYSTEM_HOST=0.0.0.0 python3 app.py 8765
+```
+
+### 6.8 启动马里奥 Demo
 
 ```bash
 cd Mario_Game_Demo
 python3 -m http.server 3900
 ```
 
-### 6.8 启动滑雪素材包、滑雪 Demo 和 FPS Demo
+### 6.9 启动滑雪素材包、滑雪 Demo 和 FPS Demo
 
 滑雪素材包、滑雪 Demo 和 FPS Demo 都可以从 KIDVIBE 仓库根目录启动一个静态服务：
 
@@ -554,7 +575,7 @@ http://localhost:4000/Ski_Adventure_Demo/
 http://localhost:4000/FPS_Room_Shooter_Demo/
 ```
 
-### 6.9 启动 Home 入口
+### 6.10 启动 Home 入口
 
 ```bash
 cd home
@@ -751,7 +772,7 @@ agent-workflow/.env.local
 这个 Integrated Version 分支建议只提交：
 
 ```bash
-git add home INTEGRATED_VERSION_DEPLOYMENT.md
+git add home memory-system scripts INTEGRATED_VERSION_DEPLOYMENT.md
 git commit -m "Integrated Version"
 git push -u origin integrated-version
 ```

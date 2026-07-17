@@ -47,6 +47,16 @@ export const teachingPlatforms = [
     meta: "agent-workflow/",
   },
   {
+    title: "个人知识库与记忆教练",
+    subtitle: "知识树、图谱与联想记忆",
+    summary:
+      "接入 memory-system：从知识树或知识图谱选择学习材料，生成儿童可执行的记忆方法、复习提醒和历史记录。",
+    href:
+      process.env.NEXT_PUBLIC_MEMORY_SYSTEM_URL ??
+      "http://localhost:8765",
+    meta: "memory-system/",
+  },
+  {
     title: "经典马里奥游戏 Demo",
     subtitle: "KIDVIBE 原始游戏网页",
     summary:
@@ -90,7 +100,7 @@ export const teachingPlatforms = [
 
 export const notices = [
   "未来涌现团队主页已升级为统一作品入口",
-  "网页制作、小程序制作、知识图谱与 Agent Workflow 已纳入平台矩阵",
+  "网页制作、小程序制作、知识图谱、Agent Workflow 与个人知识库已纳入平台矩阵",
   "经典马里奥 Demo、原创滑雪 Demo 与第一视角射击 Demo 已作为游戏案例收录",
 ];
 
@@ -104,6 +114,7 @@ export const research = [
   "面向少儿创作的图形化 Vibe Coding 流程",
   "微信小程序教学原型的自动生成与本地解释预览",
   "知识图谱、知识卡片与 Agent 工作流的可编辑学习界面",
+  "面向 K12 学习材料的个人知识库、联想记忆策略与复习提醒",
   "游戏运行素材复刻、原创素材绘制、Prompt 打磨与候选案例评估流程",
   "Canvas 游戏原型，包括横版平台、滑雪逃脱和第一视角射击训练房",
 ];
@@ -124,6 +135,14 @@ export const showcases = [
     href:
       process.env.NEXT_PUBLIC_AGENT_WORKFLOW_URL ??
       "http://localhost:3600",
+  },
+  {
+    title: "个人知识库：联想记忆教练",
+    detail:
+      "从 K12 知识树和知识图谱选择材料，自动生成怎么记、怎么复习和历史记录管理。",
+    href:
+      process.env.NEXT_PUBLIC_MEMORY_SYSTEM_URL ??
+      "http://localhost:8765",
   },
   {
     title: "马里奥 Demo：原始游戏网页",

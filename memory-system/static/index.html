@@ -1,0 +1,3771 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>知识记忆智能体</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f4ef;
+        --panel: #ffffff;
+        --text: #202124;
+        --muted: #667085;
+        --line: #d9d6cc;
+        --accent: #0f766e;
+        --accent-dark: #0b5f59;
+        --soft: #eef7f5;
+        --warn: #8a5a00;
+        --error: #b42318;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+          "Segoe UI", "Microsoft YaHei", sans-serif;
+        letter-spacing: 0;
+      }
+
+      main {
+        width: min(1380px, calc(100vw - 28px));
+        margin: 0 auto;
+        padding: 22px 0 30px;
+      }
+
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+
+      .header-tools {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      h1 {
+        margin: 0 0 5px;
+        font-size: clamp(26px, 3.2vw, 38px);
+        line-height: 1.08;
+      }
+
+      .subtitle {
+        margin: 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .status {
+        min-width: 190px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+        padding: 9px 11px;
+        color: var(--muted);
+        font-size: 13px;
+        text-align: right;
+      }
+
+      .grade-btn {
+        min-height: 36px;
+        white-space: nowrap;
+      }
+
+      .review-reminder-btn {
+        min-height: 36px;
+        white-space: nowrap;
+      }
+
+      .review-reminder-btn.due {
+        border-color: #f1b8b1;
+        color: var(--error);
+      }
+
+      .layout {
+        display: grid;
+        width: 100%;
+        grid-template-columns:
+          minmax(220px, var(--history-col, 280px))
+          8px
+          minmax(320px, var(--material-col, 0.95fr))
+          8px
+          minmax(360px, var(--result-col, 1.05fr));
+        gap: 0;
+        align-items: stretch;
+      }
+
+      .panel {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+        overflow: hidden;
+        min-width: 0;
+      }
+
+      .history-panel,
+      .input-panel,
+      .result-panel {
+        display: flex;
+        max-height: calc(100vh - 92px);
+        min-height: 650px;
+        flex-direction: column;
+        position: sticky;
+        top: 22px;
+      }
+
+      .resize-handle {
+        position: relative;
+        min-width: 8px;
+        cursor: col-resize;
+        touch-action: none;
+      }
+
+      .resize-handle::before {
+        position: absolute;
+        top: 10px;
+        bottom: 10px;
+        left: 3px;
+        width: 2px;
+        border-radius: 999px;
+        background: transparent;
+        content: "";
+      }
+
+      .resize-handle:hover::before,
+      .resize-handle.active::before {
+        background: var(--accent);
+      }
+
+      body.is-resizing {
+        cursor: col-resize;
+        user-select: none;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        border-bottom: 1px solid var(--line);
+        padding: 13px 14px;
+      }
+
+      h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+
+      .hint {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      .panel-body {
+        padding: 14px;
+      }
+
+      .field-label {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      select {
+        width: 100%;
+        min-height: 40px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+        padding: 0 10px;
+        color: var(--text);
+        font: inherit;
+        font-size: 14px;
+      }
+
+      .input-panel .panel-body {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+        flex-direction: column;
+      }
+
+      textarea {
+        width: 100%;
+        min-height: 0;
+        flex: 1;
+        resize: none;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+        padding: 12px;
+        color: var(--text);
+        font: inherit;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+
+      .actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      button {
+        min-height: 40px;
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        background: var(--accent);
+        color: #fff;
+        padding: 0 16px;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button:hover {
+        background: var(--accent-dark);
+      }
+
+      button:disabled {
+        cursor: wait;
+        opacity: 0.72;
+      }
+
+      .secondary {
+        border-color: var(--line);
+        background: #fff;
+        color: var(--text);
+      }
+
+      .secondary:hover {
+        background: #f7f7f5;
+      }
+
+      .history {
+        flex: 1;
+        overflow-y: auto;
+        padding: 8px;
+      }
+
+      .history-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .panel-tabs {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #f7f7f5;
+        padding: 2px;
+      }
+
+      .side-tab {
+        min-height: 28px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--muted);
+        padding: 0 10px;
+        font-size: 13px;
+        font-weight: 750;
+      }
+
+      .side-tab:hover {
+        background: #fff;
+        color: var(--text);
+      }
+
+      .side-tab.active {
+        background: #fff;
+        color: var(--text);
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+      }
+
+      .tiny-btn {
+        min-height: 28px;
+        border-color: var(--line);
+        background: #fff;
+        color: var(--text);
+        padding: 0 9px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .tiny-btn:hover {
+        background: var(--soft);
+      }
+
+      .tiny-btn.danger {
+        border-color: #f1b8b1;
+        color: var(--error);
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .history-group {
+        margin-bottom: 12px;
+      }
+
+      .history-type {
+        padding: 7px 7px 5px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .history-item {
+        position: relative;
+        width: 100%;
+        min-height: auto;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text);
+        padding: 8px;
+        text-align: left;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .history-item:hover {
+        border-color: var(--line);
+        background: var(--soft);
+      }
+
+      .history-item.selecting {
+        padding-left: 34px;
+      }
+
+      .history-check {
+        position: absolute;
+        top: 10px;
+        left: 9px;
+        width: 16px;
+        height: 16px;
+      }
+
+      .history-title {
+        display: block;
+        margin-bottom: 4px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .history-time {
+        display: block;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .history-meta {
+        display: block;
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .history-review {
+        display: block;
+        margin-top: 4px;
+        color: var(--accent-dark);
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .history-review.due {
+        color: var(--error);
+      }
+
+      .review-btn {
+        min-height: 26px;
+        margin-top: 7px;
+        border-color: var(--line);
+        background: #fff;
+        color: var(--text);
+        padding: 0 8px;
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .review-btn:hover {
+        background: var(--soft);
+      }
+
+      .knowledge-index {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+        flex-direction: column;
+      }
+
+      .knowledge-tools {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        border-bottom: 1px solid var(--line);
+        padding: 10px;
+      }
+
+      .knowledge-search {
+        width: 100%;
+        min-height: 36px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+        padding: 0 10px;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+      }
+
+      .knowledge-filter-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+      }
+
+      .knowledge-grade-filter {
+        min-height: 34px;
+        font-size: 13px;
+      }
+
+      .segmented {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+        padding: 2px;
+      }
+
+      .segment-btn {
+        min-height: 28px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--muted);
+        padding: 0 8px;
+        font-size: 12px;
+        font-weight: 750;
+        white-space: nowrap;
+      }
+
+      .segment-btn:hover,
+      .segment-btn.active {
+        background: var(--soft);
+        color: var(--text);
+      }
+
+      .knowledge-content {
+        flex: 1;
+        overflow-y: auto;
+        padding: 8px;
+      }
+
+      .knowledge-grade {
+        margin-bottom: 10px;
+      }
+
+      .knowledge-grade-title,
+      .knowledge-subject-title,
+      .knowledge-theme-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 6px 5px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      .knowledge-subject {
+        margin-bottom: 6px;
+        border-left: 2px solid #e2e8f0;
+        padding-left: 7px;
+      }
+
+      .knowledge-theme {
+        margin-bottom: 8px;
+      }
+
+      .knowledge-item {
+        display: block;
+        width: 100%;
+        min-height: auto;
+        margin: 5px 0;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text);
+        padding: 8px;
+        text-align: left;
+        font-weight: 500;
+      }
+
+      .knowledge-item:hover {
+        border-color: var(--line);
+        background: var(--soft);
+      }
+
+      .knowledge-item-title {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .knowledge-item-meta,
+      .knowledge-item-summary {
+        display: block;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      .knowledge-keywords {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+
+      .knowledge-keyword,
+      .graph-chip {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: #fff;
+        color: var(--muted);
+        padding: 2px 7px;
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .graph-chip {
+        min-height: 24px;
+        cursor: pointer;
+      }
+
+      .graph-chip:hover {
+        background: var(--soft);
+      }
+
+      .knowledge-graph {
+        display: grid;
+        gap: 10px;
+      }
+
+      .graph-lane {
+        border-left: 2px solid #d8e4dc;
+        padding-left: 8px;
+      }
+
+      .graph-lane-title {
+        margin: 4px 0 6px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      .graph-node-grid {
+        display: grid;
+        gap: 6px;
+      }
+
+      .graph-node {
+        width: 100%;
+        min-height: auto;
+        border-color: var(--line);
+        background: #fff;
+        color: var(--text);
+        padding: 8px;
+        text-align: left;
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .graph-node:hover {
+        background: var(--soft);
+      }
+
+      .graph-node span {
+        display: block;
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 650;
+      }
+
+      .graph-relations {
+        border-top: 1px solid var(--line);
+        padding-top: 8px;
+      }
+
+      .graph-relation {
+        margin: 0 0 8px;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .graph-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 4px;
+      }
+
+      .result {
+        container-type: inline-size;
+        min-height: 0;
+        flex: 1;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+        padding: 18px;
+        line-height: 1.65;
+      }
+
+      .result h1,
+      .result h2,
+      .result h3,
+      .result h4,
+      .result h5,
+      .result h6 {
+        margin: 18px 0 8px;
+        line-height: 1.25;
+      }
+
+      .result h1:first-child,
+      .result h2:first-child,
+      .result h3:first-child,
+      .result h4:first-child,
+      .result h5:first-child,
+      .result h6:first-child {
+        margin-top: 0;
+      }
+
+      .result h1 {
+        font-size: 22px;
+      }
+
+      .result h2 {
+        font-size: 18px;
+      }
+
+      .result h3 {
+        font-size: 16px;
+      }
+
+      .result h4,
+      .result h5,
+      .result h6 {
+        font-size: 15px;
+      }
+
+      .result p {
+        margin: 8px 0;
+      }
+
+      .result ul,
+      .result ol {
+        margin: 8px 0 12px;
+        padding-left: 23px;
+      }
+
+      .result li {
+        margin: 4px 0;
+      }
+
+      .result input[type="checkbox"] {
+        margin-right: 6px;
+      }
+
+      .result code {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: #f4f4f2;
+        padding: 1px 4px;
+        font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+        font-size: 0.92em;
+      }
+
+      .result pre {
+        overflow-x: auto;
+        margin: 12px 0;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #f4f4f2;
+        padding: 12px;
+      }
+
+      .result pre code {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        white-space: pre;
+      }
+
+      .result blockquote {
+        margin: 12px 0;
+        border-left: 3px solid var(--accent);
+        background: var(--soft);
+        padding: 8px 12px;
+        color: #344054;
+      }
+
+      .result hr {
+        height: 1px;
+        margin: 16px 0;
+        border: 0;
+        background: var(--line);
+      }
+
+      .result a {
+        color: var(--accent-dark);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+      }
+
+      .result .table-wrap {
+        width: 100%;
+        overflow: hidden;
+        margin: 12px 0;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+
+      .result table {
+        width: 100%;
+        min-width: 0;
+        border-collapse: collapse;
+        table-layout: fixed;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+
+      .result th,
+      .result td {
+        border-bottom: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        white-space: normal;
+      }
+
+      .result th code,
+      .result td code {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .result th:last-child,
+      .result td:last-child {
+        border-right: 0;
+      }
+
+      .result tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .result th {
+        background: #f7f7f5;
+        font-weight: 750;
+      }
+
+      @container (max-width: 520px) {
+        .result .table-wrap {
+          overflow: visible;
+          border: 0;
+          border-radius: 0;
+        }
+
+        .result table,
+        .result thead,
+        .result tbody,
+        .result tr,
+        .result th,
+        .result td {
+          display: block;
+          width: 100%;
+        }
+
+        .result thead {
+          display: none;
+        }
+
+        .result tr {
+          overflow: hidden;
+          margin: 0 0 10px;
+          border: 1px solid var(--line);
+          border-radius: 6px;
+          background: #fff;
+        }
+
+        .result td {
+          display: grid;
+          grid-template-columns: minmax(86px, 32%) minmax(0, 1fr);
+          gap: 8px;
+          border-right: 0;
+          text-align: left !important;
+        }
+
+        .result td:last-child {
+          border-bottom: 0;
+        }
+
+        .result td::before {
+          color: var(--muted);
+          content: attr(data-label);
+          font-weight: 750;
+          overflow-wrap: anywhere;
+        }
+      }
+
+      .empty {
+        color: var(--muted);
+      }
+
+      .notice,
+      .error,
+      .progress {
+        border-bottom: 1px solid var(--line);
+        padding: 10px 14px;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      .notice {
+        background: #fff8e6;
+        color: var(--warn);
+      }
+
+      .error {
+        border-bottom-color: #f1b8b1;
+        background: #fff1f0;
+        color: var(--error);
+      }
+
+      .progress {
+        background: var(--soft);
+        color: var(--accent-dark);
+      }
+
+      .settings-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: grid;
+        place-items: center;
+        background: rgba(32, 33, 36, 0.28);
+        padding: 18px;
+      }
+
+      .settings-card {
+        width: min(420px, 100%);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+        box-shadow: 0 18px 45px rgba(16, 24, 40, 0.18);
+        overflow: hidden;
+      }
+
+      .settings-card .actions {
+        margin-top: 16px;
+      }
+
+      .review-due-list {
+        max-height: min(62vh, 520px);
+        overflow-y: auto;
+      }
+
+      .review-due-item {
+        border-bottom: 1px solid var(--line);
+        padding: 11px 0;
+      }
+
+      .review-due-item:first-child {
+        padding-top: 0;
+      }
+
+      .review-due-item:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
+      .review-due-title {
+        display: block;
+        margin-bottom: 4px;
+        font-weight: 750;
+      }
+
+      .review-due-meta {
+        display: block;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .review-due-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .knowledge-home {
+        display: grid;
+        gap: 14px;
+      }
+
+      .knowledge-home-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(360px, 0.78fr);
+        gap: 16px;
+        align-items: end;
+      }
+
+      .knowledge-home-title h2 {
+        margin: 0 0 6px;
+        font-size: 22px;
+      }
+
+      .knowledge-home-controls {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(120px, 0.65fr) minmax(120px, 0.65fr);
+        gap: 8px;
+      }
+
+      .knowledge-home-layout {
+        display: grid;
+        grid-template-columns: minmax(260px, 0.48fr) minmax(0, 1.52fr);
+        gap: 14px;
+        align-items: stretch;
+      }
+
+      .knowledge-home-panel {
+        display: flex;
+        min-height: 760px;
+        max-height: calc(100vh - 145px);
+        flex-direction: column;
+      }
+
+      .knowledge-home-content {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px 12px 12px;
+      }
+
+      .knowledge-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .knowledge-stat {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+        padding: 7px 9px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .knowledge-stat strong {
+        color: var(--text);
+        font-size: 14px;
+      }
+
+      .subject-gateway {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .subject-card {
+        min-height: 58px;
+        border-color: var(--line);
+        background: #fff;
+        color: var(--text);
+        padding: 9px 10px;
+        text-align: left;
+      }
+
+      .subject-card:hover,
+      .subject-card.active {
+        border-color: #9cc8c2;
+        background: var(--soft);
+      }
+
+      .subject-card span {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .knowledge-home .knowledge-item {
+        border-color: var(--line);
+        background: #fff;
+        padding: 10px;
+      }
+
+      .knowledge-home .knowledge-item:hover {
+        border-color: #9cc8c2;
+        background: var(--soft);
+      }
+
+      .hierarchy-tree {
+        display: grid;
+        gap: 4px;
+      }
+
+      .tree-branch,
+      .tree-leaf {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        min-height: 34px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text);
+        padding: 6px 8px;
+        text-align: left;
+        font-weight: 750;
+      }
+
+      .tree-branch:hover,
+      .tree-leaf:hover,
+      .tree-branch.active {
+        border-color: var(--line);
+        background: var(--soft);
+      }
+
+      .tree-branch.active {
+        color: var(--accent-dark);
+      }
+
+      .tree-caret {
+        width: 16px;
+        color: var(--muted);
+        font-size: 12px;
+        text-align: center;
+      }
+
+      .tree-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tree-count {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 750;
+      }
+
+      .tree-children {
+        display: grid;
+        gap: 3px;
+        margin-left: 13px;
+        border-left: 1px solid var(--line);
+        padding-left: 8px;
+      }
+
+      .tree-leaf {
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        min-height: 31px;
+        color: #344054;
+        font-size: 13px;
+        font-weight: 650;
+      }
+
+      .tree-leaf .tree-count {
+        font-weight: 650;
+      }
+
+      .knowledge-item-content {
+        display: block;
+        display: -webkit-box;
+        overflow: hidden;
+        margin-top: 6px;
+        color: #344054;
+        font-size: 12px;
+        line-height: 1.5;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+      }
+
+      .knowledge-home .graph-node-grid {
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      }
+
+      .knowledge-home .graph-node {
+        min-height: 74px;
+      }
+
+      .network-wrap {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background:
+          linear-gradient(rgba(15, 118, 110, 0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(15, 118, 110, 0.045) 1px, transparent 1px),
+          #fff;
+        background-size: 24px 24px;
+      }
+
+      .network-too-many {
+        display: grid;
+        gap: 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background:
+          linear-gradient(rgba(15, 118, 110, 0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(15, 118, 110, 0.045) 1px, transparent 1px),
+          #fff;
+        background-size: 24px 24px;
+        padding: 18px;
+      }
+
+      .network-too-many-title {
+        margin: 0;
+        color: var(--text);
+        font-size: 16px;
+        font-weight: 850;
+      }
+
+      .network-too-many-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .network-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-bottom: 1px solid var(--line);
+        padding: 8px 10px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .network-hint {
+        color: var(--muted);
+        font-weight: 650;
+      }
+
+      .network-legend {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 6px 10px;
+      }
+
+      .network-legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+      }
+
+      .network-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--dot-color);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92), 0 0 0 2px rgba(16, 24, 40, 0.08);
+      }
+
+      .network-svg {
+        display: block;
+        width: 100%;
+        min-height: 650px;
+        cursor: grab;
+        touch-action: none;
+      }
+
+      .network-svg.dragging {
+        cursor: grabbing;
+      }
+
+      .network-bg {
+        fill: transparent;
+      }
+
+      .network-edge {
+        stroke: rgba(102, 112, 133, 0.3);
+        stroke-width: 1.2;
+      }
+
+      .network-node {
+        cursor: pointer;
+      }
+
+      .network-node circle {
+        stroke: #fff;
+        stroke-width: 2;
+        filter: drop-shadow(0 2px 4px rgba(16, 24, 40, 0.16));
+      }
+
+      .network-node.dense circle {
+        stroke-width: 0.8;
+        filter: none;
+      }
+
+      .network-node:hover circle {
+        stroke: var(--accent-dark);
+        stroke-width: 3;
+      }
+
+      .network-node text {
+        fill: #202124;
+        font-size: 11px;
+        font-weight: 750;
+        paint-order: stroke;
+        pointer-events: none;
+        stroke: #fff;
+        stroke-width: 3px;
+        text-anchor: middle;
+      }
+
+      .network-empty {
+        padding: 12px;
+      }
+
+      .knowledge-preview {
+        position: fixed;
+        right: 22px;
+        bottom: 22px;
+        z-index: 35;
+        width: min(420px, calc(100vw - 32px));
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 18px 50px rgba(16, 24, 40, 0.18);
+        overflow: hidden;
+      }
+
+      .knowledge-preview-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        border-bottom: 1px solid var(--line);
+        padding: 12px 13px;
+      }
+
+      .knowledge-preview-title {
+        margin: 0 0 4px;
+        font-size: 16px;
+        line-height: 1.3;
+      }
+
+      .knowledge-preview-meta,
+      .knowledge-preview-body {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      .knowledge-preview-body {
+        padding: 12px 13px;
+      }
+
+      .knowledge-preview-summary {
+        margin: 0 0 8px;
+        color: #344054;
+        font-size: 13px;
+      }
+
+      .knowledge-preview-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        border-top: 1px solid var(--line);
+        padding: 10px 13px;
+      }
+
+      .knowledge-overview {
+        display: grid;
+        gap: 12px;
+      }
+
+      .knowledge-overview-section {
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 10px;
+      }
+
+      .knowledge-overview-section:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
+      .knowledge-overview-title {
+        margin: 0 0 8px;
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .overview-chip-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 8px;
+      }
+
+      .overview-chip {
+        width: 100%;
+        min-height: 42px;
+        border-color: var(--line);
+        background: #fff;
+        color: var(--text);
+        padding: 8px 10px;
+        text-align: left;
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .overview-chip:hover {
+        background: var(--soft);
+      }
+
+      .overview-chip span {
+        display: block;
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .top-nav-btn.hidden {
+        display: none !important;
+      }
+
+      @media (max-width: 1100px) {
+        .layout {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          gap: 14px;
+        }
+
+        .knowledge-home-head,
+        .knowledge-home-layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .knowledge-home-controls {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .knowledge-home-panel {
+          min-height: 360px;
+          max-height: none;
+        }
+
+        .resize-handle {
+          display: none;
+        }
+
+        .history-panel {
+          grid-column: 1 / -1;
+          max-height: 260px;
+          min-height: 220px;
+          position: static;
+        }
+
+        .history {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
+      }
+
+      @media (max-width: 760px) {
+        main {
+          width: min(100vw - 22px, 720px);
+          padding-top: 16px;
+        }
+
+        header,
+        .actions {
+          align-items: stretch;
+          flex-direction: column;
+        }
+
+        .header-tools {
+          align-items: stretch;
+          flex-direction: column;
+        }
+
+        .status {
+          text-align: left;
+        }
+
+        .layout {
+          grid-template-columns: 1fr;
+        }
+
+        .history-panel,
+        .result-panel {
+          max-height: none;
+          min-height: 420px;
+          position: static;
+        }
+
+        .history {
+          display: block;
+        }
+
+        textarea {
+          min-height: 340px;
+        }
+
+        .result {
+          min-height: 380px;
+          max-height: 70vh;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>知识记忆智能体</h1>
+          <p class="subtitle">先从知识树或知识图谱选择内容，再生成可执行的记忆策略。</p>
+        </div>
+        <div class="header-tools">
+          <button class="tiny-btn secondary top-nav-btn hidden" type="button" id="knowledgeHomeBtn">知识库首页</button>
+          <button class="tiny-btn secondary top-nav-btn" type="button" id="workbenchBtn">记忆工作台</button>
+          <button class="tiny-btn secondary review-reminder-btn" type="button" id="reviewReminderBtn">复习提醒</button>
+          <button class="tiny-btn secondary grade-btn" type="button" id="gradeSettingsBtn">设置年级</button>
+          <div class="status" id="configStatus">正在读取配置...</div>
+        </div>
+      </header>
+
+      <section class="knowledge-home" id="knowledgeHome">
+        <div class="knowledge-home-head">
+          <div class="knowledge-home-title">
+            <h2>中小学知识索引</h2>
+            <p class="hint" id="knowledgeHomeSummary">正在加载知识树和知识图谱...</p>
+            <div class="knowledge-stats" id="knowledgeStats"></div>
+            <div class="subject-gateway" id="subjectGateway"></div>
+          </div>
+          <div class="knowledge-home-controls">
+            <input class="knowledge-search" id="homeKnowledgeSearch" type="search" placeholder="搜索知识点、主题、关键词" />
+            <select class="knowledge-grade-filter" id="homeKnowledgeGradeFilter" aria-label="首页按年级筛选">
+              <option value="">全部年级</option>
+            </select>
+            <select class="knowledge-grade-filter" id="homeKnowledgeSubjectFilter" aria-label="首页按学科筛选">
+              <option value="">全部学科</option>
+            </select>
+          </div>
+        </div>
+        <div class="knowledge-home-layout">
+          <section class="panel knowledge-home-panel">
+            <div class="panel-head">
+              <h2>年级 · 学科 · 主题树</h2>
+              <span class="hint">点击知识点进入记忆工作台</span>
+            </div>
+            <div class="knowledge-home-content" id="homeTreeContent">
+              <div class="hint">正在加载知识树...</div>
+            </div>
+          </section>
+          <section class="panel knowledge-home-panel">
+            <div class="panel-head">
+              <h2>知识图谱</h2>
+              <span class="hint">按学科节点和关联边浏览</span>
+            </div>
+            <div class="knowledge-home-content" id="homeGraphContent">
+              <div class="hint">正在加载知识图谱...</div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="layout hidden" id="layout">
+        <aside class="panel history-panel">
+          <div class="panel-head">
+            <div class="panel-tabs" role="tablist" aria-label="侧栏视图">
+              <button class="side-tab active" type="button" id="historyTabBtn" role="tab" aria-selected="true">历史</button>
+              <button class="side-tab" type="button" id="knowledgeTabBtn" role="tab" aria-selected="false">知识库</button>
+            </div>
+            <div class="history-actions" id="historyActions">
+              <span class="hint" id="historyCount">0 条</span>
+              <button class="tiny-btn" type="button" id="deleteModeBtn">删除</button>
+              <button class="tiny-btn danger hidden" type="button" id="confirmDeleteBtn">确认</button>
+              <button class="tiny-btn secondary hidden" type="button" id="cancelDeleteBtn">取消</button>
+            </div>
+          </div>
+          <div class="history" id="historyList">
+            <div class="hint">还没有历史记录。</div>
+          </div>
+          <div class="knowledge-index hidden" id="knowledgeIndexPanel">
+            <div class="knowledge-tools">
+              <input class="knowledge-search" id="knowledgeSearch" type="search" placeholder="搜索知识点、主题、关键词" />
+              <div class="knowledge-filter-row">
+                <select class="knowledge-grade-filter" id="knowledgeGradeFilter" aria-label="按年级筛选">
+                  <option value="">全部年级</option>
+                </select>
+                <select class="knowledge-grade-filter" id="knowledgeSubjectFilter" aria-label="按学科筛选">
+                  <option value="">全部学科</option>
+                </select>
+                <div class="segmented" aria-label="知识库视图">
+                  <button class="segment-btn active" type="button" id="knowledgeTreeBtn">树状</button>
+                  <button class="segment-btn" type="button" id="knowledgeGraphBtn">图谱</button>
+                </div>
+              </div>
+            </div>
+            <div class="knowledge-content" id="knowledgeContent">
+              <div class="hint">点击“知识库”后加载内容索引。</div>
+            </div>
+          </div>
+        </aside>
+
+        <div class="resize-handle" data-resize="history-material" aria-label="拖拽调整历史和材料宽度" role="separator" tabindex="0"></div>
+
+        <form class="panel input-panel" id="memoryForm">
+          <div class="panel-head">
+            <h2>材料</h2>
+            <span class="hint" id="charCount">0 字</span>
+          </div>
+          <div class="panel-body">
+            <textarea id="material" name="material" placeholder="粘贴任何要记的材料：英语单词、数字、古文、课文、论文概念、考试知识点等。"></textarea>
+            <div class="actions">
+              <button type="submit" id="submitBtn">生成记忆方法</button>
+              <button type="button" class="secondary" id="clearBtn">清空</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="resize-handle" data-resize="material-result" aria-label="拖拽调整材料和方案宽度" role="separator" tabindex="0"></div>
+
+        <section class="panel result-panel">
+          <div class="panel-head">
+            <h2>方案</h2>
+            <span class="hint" id="sourceLabel">等待输入</span>
+          </div>
+          <div id="message"></div>
+          <article class="result empty" id="result">生成后会显示简洁的记忆方法和拓展。</article>
+        </section>
+      </section>
+    </main>
+
+    <div class="settings-modal hidden" id="gradeModal" role="dialog" aria-modal="true" aria-labelledby="gradeModalTitle">
+      <form class="settings-card" id="gradeForm">
+        <div class="panel-head">
+          <div>
+            <h2 id="gradeModalTitle">年级设置</h2>
+            <p class="hint">用于自动调整知识范围、解释深度和记忆方法。</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <label class="field-label" for="gradeSelect">当前年级</label>
+          <select id="gradeSelect" name="grade">
+            <option value="">暂不设置</option>
+            <option value="primary_1">小学一年级</option>
+            <option value="primary_2">小学二年级</option>
+            <option value="primary_3">小学三年级</option>
+            <option value="primary_4">小学四年级</option>
+            <option value="primary_5">小学五年级</option>
+            <option value="primary_6">小学六年级</option>
+            <option value="junior_1">初一</option>
+            <option value="junior_2">初二</option>
+            <option value="junior_3">初三</option>
+            <option value="senior_1">高一</option>
+            <option value="senior_2">高二</option>
+            <option value="senior_3">高三</option>
+          </select>
+          <div class="actions">
+            <button type="submit">保存设置</button>
+            <button type="button" class="secondary" id="skipGradeBtn">暂不设置</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <div class="settings-modal hidden" id="reviewModal" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle">
+      <section class="settings-card">
+        <div class="panel-head">
+          <div>
+            <h2 id="reviewModalTitle">当前需要复习</h2>
+            <p class="hint">按遗忘曲线筛出已经到时间的知识点。</p>
+          </div>
+          <button class="tiny-btn secondary" type="button" id="closeReviewModalBtn">关闭</button>
+        </div>
+        <div class="panel-body">
+          <div class="review-due-list" id="reviewDueList">
+            <div class="hint">正在读取复习提醒...</div>
+          </div>
+          <div class="actions">
+            <button type="button" id="refreshReviewBtn">刷新</button>
+            <button type="button" class="secondary" id="closeReviewModalBottomBtn">关闭</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="knowledge-preview hidden" id="knowledgePreview" aria-live="polite">
+      <div class="knowledge-preview-head">
+        <div>
+          <h2 class="knowledge-preview-title" id="knowledgePreviewTitle">知识点</h2>
+          <div class="knowledge-preview-meta" id="knowledgePreviewMeta"></div>
+        </div>
+        <button class="tiny-btn secondary" type="button" id="closeKnowledgePreviewBtn">关闭</button>
+      </div>
+      <div class="knowledge-preview-body">
+        <p class="knowledge-preview-summary" id="knowledgePreviewSummary"></p>
+        <div id="knowledgePreviewDetail"></div>
+      </div>
+      <div class="knowledge-preview-actions">
+        <button class="secondary" type="button" id="knowledgePreviewLocateBtn">看图谱</button>
+        <button type="button" id="knowledgePreviewLearnBtn">学习</button>
+      </div>
+    </section>
+
+    <script>
+      const form = document.querySelector("#memoryForm");
+      const layout = document.querySelector("#layout");
+      const material = document.querySelector("#material");
+      const charCount = document.querySelector("#charCount");
+      const result = document.querySelector("#result");
+      const message = document.querySelector("#message");
+      const submitBtn = document.querySelector("#submitBtn");
+      const clearBtn = document.querySelector("#clearBtn");
+      const sourceLabel = document.querySelector("#sourceLabel");
+      const configStatus = document.querySelector("#configStatus");
+      const knowledgeHome = document.querySelector("#knowledgeHome");
+      const knowledgeHomeBtn = document.querySelector("#knowledgeHomeBtn");
+      const workbenchBtn = document.querySelector("#workbenchBtn");
+      const reviewReminderBtn = document.querySelector("#reviewReminderBtn");
+      const reviewModal = document.querySelector("#reviewModal");
+      const reviewDueList = document.querySelector("#reviewDueList");
+      const refreshReviewBtn = document.querySelector("#refreshReviewBtn");
+      const closeReviewModalBtn = document.querySelector("#closeReviewModalBtn");
+      const closeReviewModalBottomBtn = document.querySelector("#closeReviewModalBottomBtn");
+      const gradeSettingsBtn = document.querySelector("#gradeSettingsBtn");
+      const gradeModal = document.querySelector("#gradeModal");
+      const gradeForm = document.querySelector("#gradeForm");
+      const gradeSelect = document.querySelector("#gradeSelect");
+      const skipGradeBtn = document.querySelector("#skipGradeBtn");
+      const historyTabBtn = document.querySelector("#historyTabBtn");
+      const knowledgeTabBtn = document.querySelector("#knowledgeTabBtn");
+      const historyActions = document.querySelector("#historyActions");
+      const historyList = document.querySelector("#historyList");
+      const historyCount = document.querySelector("#historyCount");
+      const deleteModeBtn = document.querySelector("#deleteModeBtn");
+      const confirmDeleteBtn = document.querySelector("#confirmDeleteBtn");
+      const cancelDeleteBtn = document.querySelector("#cancelDeleteBtn");
+      const knowledgeIndexPanel = document.querySelector("#knowledgeIndexPanel");
+      const knowledgeSearch = document.querySelector("#knowledgeSearch");
+      const knowledgeGradeFilter = document.querySelector("#knowledgeGradeFilter");
+      const knowledgeSubjectFilter = document.querySelector("#knowledgeSubjectFilter");
+      const knowledgeTreeBtn = document.querySelector("#knowledgeTreeBtn");
+      const knowledgeGraphBtn = document.querySelector("#knowledgeGraphBtn");
+      const knowledgeContent = document.querySelector("#knowledgeContent");
+      const homeKnowledgeSearch = document.querySelector("#homeKnowledgeSearch");
+      const homeKnowledgeGradeFilter = document.querySelector("#homeKnowledgeGradeFilter");
+      const homeKnowledgeSubjectFilter = document.querySelector("#homeKnowledgeSubjectFilter");
+      const knowledgeHomeSummary = document.querySelector("#knowledgeHomeSummary");
+      const knowledgeStats = document.querySelector("#knowledgeStats");
+      const subjectGateway = document.querySelector("#subjectGateway");
+      const homeTreeContent = document.querySelector("#homeTreeContent");
+      const homeGraphContent = document.querySelector("#homeGraphContent");
+      const knowledgePreview = document.querySelector("#knowledgePreview");
+      const knowledgePreviewTitle = document.querySelector("#knowledgePreviewTitle");
+      const knowledgePreviewMeta = document.querySelector("#knowledgePreviewMeta");
+      const knowledgePreviewSummary = document.querySelector("#knowledgePreviewSummary");
+      const knowledgePreviewDetail = document.querySelector("#knowledgePreviewDetail");
+      const closeKnowledgePreviewBtn = document.querySelector("#closeKnowledgePreviewBtn");
+      const knowledgePreviewLocateBtn = document.querySelector("#knowledgePreviewLocateBtn");
+      const knowledgePreviewLearnBtn = document.querySelector("#knowledgePreviewLearnBtn");
+      let progressTimer = null;
+      let historyItems = [];
+      let historyDeleteMode = false;
+      let selectedHistoryIds = new Set();
+      let sidePanelMode = "history";
+      let currentScreen = "home";
+      let knowledgeItems = [];
+      let knowledgeIndexLoaded = false;
+      let knowledgeView = "tree";
+      const knowledgeRenderLimit = 1200;
+      const networkAutoRenderLimit = 300;
+      const networkGraphNodeLimit = 9000;
+      const networkPhysicsNodeLimit = 420;
+      const networkLabelNodeLimit = 320;
+      let expandedHomeTreeKeys = new Set();
+      let selectedHomeTreeKey = "";
+      let selectedHomeTreeLabel = "";
+      let selectedHomeTreeItems = [];
+      let homeTreeScopes = new Map();
+      let previewKnowledgeId = "";
+      let previewOpenWorkbench = true;
+      let networkGraphSequence = 0;
+      const networkGraphStates = new Map();
+      const expandedNetworkScopes = new Set();
+      const studentProfileKey = "memoryCoach.studentProfile";
+      let studentProfile = loadStudentProfile();
+
+      function setMessage(type, text) {
+        message.innerHTML = text ? `<div class="${type}">${escapeHtml(text)}</div>` : "";
+      }
+
+      function escapeHtml(value) {
+        return String(value)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function loadStudentProfile() {
+        try {
+          const data = JSON.parse(localStorage.getItem(studentProfileKey) || "{}");
+          return data && typeof data === "object" ? data : {};
+        } catch {
+          localStorage.removeItem(studentProfileKey);
+          return {};
+        }
+      }
+
+      function selectedGradeLabel() {
+        const option = gradeSelect.options[gradeSelect.selectedIndex];
+        return option && option.value ? option.textContent : "";
+      }
+
+      function currentGradeLabel() {
+        return studentProfile.gradeLabel || "未设置年级";
+      }
+
+      function saveStudentProfile(profile) {
+        studentProfile = {
+          grade: profile.grade || "",
+          gradeLabel: profile.gradeLabel || "",
+          setupDone: true,
+        };
+        localStorage.setItem(studentProfileKey, JSON.stringify(studentProfile));
+        updateGradeUi();
+      }
+
+      function updateGradeUi() {
+        gradeSettingsBtn.textContent = studentProfile.gradeLabel
+          ? `年级：${studentProfile.gradeLabel}`
+          : "设置年级";
+      }
+
+      function openGradeModal() {
+        gradeSelect.value = studentProfile.grade || "";
+        gradeModal.classList.remove("hidden");
+        gradeSelect.focus();
+      }
+
+      function closeGradeModal() {
+        gradeModal.classList.add("hidden");
+      }
+
+      function requestOptions() {
+        return {
+          grade: studentProfile.grade || "",
+          grade_label: studentProfile.gradeLabel || "",
+        };
+      }
+
+      function showKnowledgeHome() {
+        currentScreen = "home";
+        knowledgeHome.classList.remove("hidden");
+        layout.classList.add("hidden");
+        knowledgeHomeBtn.classList.add("hidden");
+        workbenchBtn.classList.remove("hidden");
+        if (!knowledgeIndexLoaded) {
+          loadKnowledgeIndex();
+        } else {
+          renderHomeKnowledgeIndex();
+        }
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      function showWorkbench() {
+        currentScreen = "workbench";
+        knowledgeHome.classList.add("hidden");
+        layout.classList.remove("hidden");
+        layout.style.removeProperty("--history-col");
+        layout.style.removeProperty("--material-col");
+        layout.style.removeProperty("--result-col");
+        knowledgeHomeBtn.classList.remove("hidden");
+        workbenchBtn.classList.add("hidden");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      function setSidePanelMode(mode) {
+        sidePanelMode = mode;
+        const isKnowledge = mode === "knowledge";
+        historyTabBtn.classList.toggle("active", !isKnowledge);
+        knowledgeTabBtn.classList.toggle("active", isKnowledge);
+        historyTabBtn.setAttribute("aria-selected", String(!isKnowledge));
+        knowledgeTabBtn.setAttribute("aria-selected", String(isKnowledge));
+        historyActions.classList.toggle("hidden", isKnowledge);
+        historyList.classList.toggle("hidden", isKnowledge);
+        knowledgeIndexPanel.classList.toggle("hidden", !isKnowledge);
+        if (isKnowledge && historyDeleteMode) {
+          setDeleteMode(false);
+        }
+        if (isKnowledge && !knowledgeIndexLoaded) {
+          loadKnowledgeIndex();
+        }
+      }
+
+      function groupByValue(items, getKey) {
+        const map = new Map();
+        items.forEach((item) => {
+          const key = getKey(item) || "未分类";
+          if (!map.has(key)) map.set(key, []);
+          map.get(key).push(item);
+        });
+        return Array.from(map.entries());
+      }
+
+      function themeLabel(item) {
+        const path = Array.isArray(item.theme_path) ? item.theme_path : [];
+        return path.length ? path.join(" / ") : "综合知识";
+      }
+
+      function stageLabel(item) {
+        const label = item.grade_label || "";
+        if (label.includes("小学")) return "小学";
+        if (label.includes("初")) return "初中";
+        if (label.includes("高中")) return "高中";
+        return "通用";
+      }
+
+      function gradeBandLabel(item) {
+        const label = item.grade_label || "通用";
+        const primaryGrades = ["小学一年级", "小学二年级", "小学三年级", "小学四年级", "小学五年级", "小学六年级"];
+        const primary = primaryGrades.find((grade) => label.includes(grade));
+        if (primary) return primary;
+        if (label.includes("初一")) return "初一";
+        if (label.includes("初二")) return "初二";
+        if (label.includes("初三")) return "初三";
+        if (label.includes("高中")) return "高中";
+        const suffixes = [
+          "上册",
+          "下册",
+          "全一册",
+          "必修一",
+          "必修二",
+          "必修三",
+          "必修四",
+          "选择性必修一",
+          "选择性必修二",
+          "选择性必修三",
+        ];
+        const suffix = suffixes.find((item) => label.endsWith(item));
+        return suffix ? label.slice(0, -suffix.length) || label : label;
+      }
+
+      function bookLabel(item) {
+        const prefix = homeKnowledgeSubjectFilter.value ? "" : `${item.subject || "综合"} · `;
+        return `${prefix}${item.grade_label || "通用课本"}`;
+      }
+
+      function chapterLabel(item) {
+        const path = Array.isArray(item.theme_path) ? item.theme_path : [];
+        return path[0] || "未分章节";
+      }
+
+      function sectionLabel(item) {
+        const path = Array.isArray(item.theme_path) ? item.theme_path : [];
+        if (path.length <= 1) return "本章知识点";
+        return path.slice(1).join(" / ");
+      }
+
+      function resetHomeTreeScope() {
+        selectedHomeTreeKey = "";
+        selectedHomeTreeLabel = "";
+        selectedHomeTreeItems = [];
+      }
+
+      function selectHomeTreeScope(key, label, items) {
+        selectedHomeTreeKey = key;
+        selectedHomeTreeLabel = label;
+        selectedHomeTreeItems = items || [];
+        renderHomeKnowledgeIndex();
+      }
+
+      function closeKnowledgePreview() {
+        knowledgePreview.classList.add("hidden");
+        previewKnowledgeId = "";
+      }
+
+      function knowledgePreviewText(item) {
+        const parts = String(item.content || "")
+          .split(/\n+/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .filter((line) => !line.startsWith("记忆任务："));
+        return parts.slice(0, 6).join("；");
+      }
+
+      function openKnowledgePreview(item, openWorkbench = true) {
+        previewKnowledgeId = item.id || "";
+        previewOpenWorkbench = openWorkbench;
+        knowledgePreviewTitle.textContent = item.title || "未命名知识点";
+        knowledgePreviewMeta.textContent = `${item.subject || "综合"} / ${item.grade_label || "通用"} / ${themeLabel(item)}`;
+        knowledgePreviewSummary.textContent = item.summary || "暂无简介。";
+        knowledgePreviewDetail.textContent = knowledgePreviewText(item);
+        knowledgePreview.classList.remove("hidden");
+      }
+
+      function learnKnowledgeItem(item, openWorkbench = true) {
+        material.value = item.content || item.title || "";
+        charCount.textContent = `${material.value.trim().length} 字`;
+        sourceLabel.textContent = `知识库 / ${item.subject || "综合"} / ${item.title || "知识点"}`;
+        setMessage("notice", `已填入知识库内容：${item.title || "知识点"}。点击“生成记忆方法”即可生成方案。`);
+        result.className = "result empty";
+        result.textContent = "已选择知识库材料，点击生成记忆方法。";
+        closeKnowledgePreview();
+        if (openWorkbench) {
+          showWorkbench();
+          setSidePanelMode("history");
+        }
+        material.focus({ preventScroll: true });
+      }
+
+      function renderKnowledgeItem(item, className = "knowledge-item", showContent = false) {
+        const keywords = (item.keywords || [])
+          .slice(0, 4)
+          .map((keyword) => `<span class="knowledge-keyword">${escapeHtml(keyword)}</span>`)
+          .join("");
+        const contentPreview = showContent && item.content
+          ? `<span class="knowledge-item-content">${escapeHtml(item.content)}</span>`
+          : "";
+        return `<button class="${className}" type="button" data-knowledge-id="${escapeHtml(item.id)}">
+          <span class="knowledge-item-title">${escapeHtml(item.title || "未命名知识点")}</span>
+          <span class="knowledge-item-meta">${escapeHtml(item.grade_label || "通用")} / ${escapeHtml(item.subject || "综合")} / ${escapeHtml(themeLabel(item))}</span>
+          ${item.summary ? `<span class="knowledge-item-summary">${escapeHtml(item.summary)}</span>` : ""}
+          ${contentPreview}
+          ${keywords ? `<span class="knowledge-keywords">${keywords}</span>` : ""}
+        </button>`;
+      }
+
+      function fillSelect(select, entries, emptyLabel, preferred = "") {
+        const current = select.value || preferred || "";
+        select.innerHTML = `<option value="">${escapeHtml(emptyLabel)}</option>` + entries
+          .map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`)
+          .join("");
+        if (entries.some(([value]) => value === current)) {
+          select.value = current;
+        }
+      }
+
+      function updateKnowledgeGradeFilter() {
+        const current = knowledgeGradeFilter.value || studentProfile.grade || "";
+        const grades = new Map();
+        const subjects = new Map();
+        knowledgeItems.forEach((item) => {
+          const value = item.grade || item.grade_label || "";
+          if (value && !grades.has(value)) {
+            grades.set(value, item.grade_label || value);
+          }
+          const subject = item.subject || "综合";
+          if (subject && !subjects.has(subject)) {
+            subjects.set(subject, subject);
+          }
+        });
+        fillSelect(knowledgeGradeFilter, Array.from(grades.entries()), "全部年级", current);
+        fillSelect(knowledgeSubjectFilter, Array.from(subjects.entries()), "全部学科");
+        fillSelect(homeKnowledgeGradeFilter, Array.from(grades.entries()), "全部年级", studentProfile.grade || "");
+        fillSelect(homeKnowledgeSubjectFilter, Array.from(subjects.entries()), "全部学科");
+      }
+
+      function knowledgeMatchesQuery(item, query) {
+        if (!query) return true;
+        const haystack = [
+          item.title,
+          item.summary,
+          item.content,
+          item.grade_label,
+          item.subject,
+          themeLabel(item),
+          ...(item.keywords || []),
+        ].join(" ").toLowerCase();
+        return haystack.includes(query.toLowerCase());
+      }
+
+      function filteredKnowledgeItems() {
+        const grade = knowledgeGradeFilter.value;
+        const subject = knowledgeSubjectFilter.value;
+        const query = knowledgeSearch.value.trim();
+        return knowledgeItems.filter((item) => {
+          const gradeMatch = !grade || item.grade === grade || item.grade_label === grade;
+          const subjectMatch = !subject || item.subject === subject;
+          return gradeMatch && subjectMatch && knowledgeMatchesQuery(item, query);
+        });
+      }
+
+      function filteredHomeKnowledgeItems() {
+        const grade = homeKnowledgeGradeFilter.value;
+        const subject = homeKnowledgeSubjectFilter.value;
+        const query = homeKnowledgeSearch.value.trim();
+        return knowledgeItems.filter((item) => {
+          const gradeMatch = !grade || item.grade === grade || item.grade_label === grade;
+          const subjectMatch = !subject || item.subject === subject;
+          return gradeMatch && subjectMatch && knowledgeMatchesQuery(item, query);
+        });
+      }
+
+      function renderLargeKnowledgeNotice(items) {
+        return `<div class="hint">
+          当前共有 ${items.length} 个知识点。请先搜索关键词或选择年级，以便快速定位并避免页面一次性展开过多节点。
+        </div>`;
+      }
+
+      function renderKnowledgeOverview(items) {
+        const gradeRows = groupByValue(items, (item) => item.grade_label || "通用")
+          .map(([label, gradeItems]) => {
+            const gradeValue = gradeItems[0]?.grade || label;
+            const subjectCount = new Set(gradeItems.map((item) => item.subject || "综合")).size;
+            return `<button class="overview-chip" type="button" data-filter-grade="${escapeHtml(gradeValue)}">
+              ${escapeHtml(label)}
+              <span>${gradeItems.length} 个节点 · ${subjectCount} 个学科</span>
+            </button>`;
+          })
+          .join("");
+        const subjectRows = groupByValue(items, (item) => item.subject || "综合")
+          .map(([label, subjectItems]) => {
+            const gradeCount = new Set(subjectItems.map((item) => item.grade_label || "通用")).size;
+            return `<button class="overview-chip" type="button" data-filter-subject="${escapeHtml(label)}">
+              ${escapeHtml(label)}
+              <span>${subjectItems.length} 个节点 · ${gradeCount} 个年级/册</span>
+            </button>`;
+          })
+          .join("");
+        return `<div class="knowledge-overview">
+          <section class="knowledge-overview-section">
+            <p class="knowledge-overview-title">按年级/教材册展开</p>
+            <div class="overview-chip-grid">${gradeRows}</div>
+          </section>
+          <section class="knowledge-overview-section">
+            <p class="knowledge-overview-title">按学科展开</p>
+            <div class="overview-chip-grid">${subjectRows}</div>
+          </section>
+        </div>`;
+      }
+
+      function bindOverviewActions(container) {
+        container.querySelectorAll("[data-filter-grade]").forEach((button) => {
+          button.addEventListener("click", () => {
+            homeKnowledgeGradeFilter.value = button.dataset.filterGrade || "";
+            resetHomeTreeScope();
+            renderHomeKnowledgeIndex();
+          });
+        });
+        container.querySelectorAll("[data-filter-subject]").forEach((button) => {
+          button.addEventListener("click", () => {
+            homeKnowledgeSubjectFilter.value = button.dataset.filterSubject || "";
+            resetHomeTreeScope();
+            renderHomeKnowledgeIndex();
+          });
+        });
+      }
+
+      function renderSubjectGateway(items) {
+        const subjectRows = groupByValue(knowledgeItems, (item) => item.subject || "综合");
+        const activeSubject = homeKnowledgeSubjectFilter.value;
+        const total = knowledgeItems.length;
+        const allActive = !activeSubject ? " active" : "";
+        const allCard = `<button class="subject-card${allActive}" type="button" data-home-subject="">
+          全部学科
+          <span>${total} 个知识节点</span>
+        </button>`;
+        const subjectCards = subjectRows
+          .map(([subject, subjectItems]) => {
+            const active = activeSubject === subject ? " active" : "";
+            return `<button class="subject-card${active}" type="button" data-home-subject="${escapeHtml(subject)}">
+              ${escapeHtml(subject)}
+              <span>${subjectItems.length} 个知识节点</span>
+            </button>`;
+          })
+          .join("");
+        subjectGateway.innerHTML = allCard + subjectCards;
+        subjectGateway.querySelectorAll("[data-home-subject]").forEach((button) => {
+          button.addEventListener("click", () => {
+            homeKnowledgeSubjectFilter.value = button.dataset.homeSubject || "";
+            resetHomeTreeScope();
+            renderHomeKnowledgeIndex();
+          });
+        });
+      }
+
+      function renderKnowledgeTree(items) {
+        if (!items.length) {
+          return '<div class="hint">没有匹配的知识点。可以清空搜索词或切换年级。</div>';
+        }
+        if (items.length > knowledgeRenderLimit && !knowledgeSearch.value.trim() && !knowledgeGradeFilter.value) {
+          return renderLargeKnowledgeNotice(items);
+        }
+        return groupByValue(items, (item) => item.grade_label || "通用")
+          .map(([gradeLabel, gradeItems]) => {
+            const subjects = groupByValue(gradeItems, (item) => item.subject || "综合")
+              .map(([subject, subjectItems]) => {
+                const themes = groupByValue(subjectItems, themeLabel)
+                  .map(([theme, themeItems]) => `<div class="knowledge-theme">
+                    <div class="knowledge-theme-title"><span>${escapeHtml(theme)}</span><span>${themeItems.length}</span></div>
+                    ${themeItems.map((item) => renderKnowledgeItem(item)).join("")}
+                  </div>`)
+                  .join("");
+                return `<div class="knowledge-subject">
+                  <div class="knowledge-subject-title"><span>${escapeHtml(subject)}</span><span>${subjectItems.length}</span></div>
+                  ${themes}
+                </div>`;
+              })
+              .join("");
+            return `<section class="knowledge-grade">
+              <div class="knowledge-grade-title"><span>${escapeHtml(gradeLabel)}</span><span>${gradeItems.length}</span></div>
+              ${subjects}
+            </section>`;
+          })
+          .join("");
+      }
+
+      function renderHomeKnowledgeTree(items) {
+        if (!items.length) {
+          return '<div class="hint">没有匹配的知识点。可以清空搜索词、切换年级或切换学科。</div>';
+        }
+        homeTreeScopes = new Map();
+
+        function registerScope(key, label, scopeItems) {
+          homeTreeScopes.set(key, { label, items: scopeItems });
+        }
+
+        function branch(key, label, scopeItems, level, childrenRenderer) {
+          registerScope(key, label, scopeItems);
+          const expanded = expandedHomeTreeKeys.has(key);
+          const active = selectedHomeTreeKey === key ? " active" : "";
+          const children = expanded ? `<div class="tree-children">${childrenRenderer()}</div>` : "";
+          return `<div class="tree-node tree-level-${level}">
+            <button class="tree-branch${active}" type="button" data-tree-key="${escapeHtml(key)}">
+              <span class="tree-caret">${expanded ? "▼" : "▶"}</span>
+              <span class="tree-label">${escapeHtml(label)}</span>
+              <span class="tree-count">${scopeItems.length}</span>
+            </button>
+            ${children}
+          </div>`;
+        }
+
+        function leaves(leafItems) {
+          const limit = 260;
+          const visible = leafItems.slice(0, limit);
+          const leafRows = visible
+            .map((item) => `<button class="tree-leaf" type="button" data-knowledge-id="${escapeHtml(item.id)}">
+              <span class="tree-caret">•</span>
+              <span class="tree-label">${escapeHtml(item.title || "未命名知识点")}</span>
+              <span class="tree-count">${escapeHtml(item.subject || "")}</span>
+            </button>`)
+            .join("");
+          const more = leafItems.length > limit
+            ? `<div class="hint">还有 ${leafItems.length - limit} 个知识点未显示，请搜索关键词继续缩小范围。</div>`
+            : "";
+          return leafRows + more;
+        }
+
+        const stages = groupByValue(items, stageLabel);
+        const tree = stages
+          .map(([stage, stageItems]) => {
+            const stageKey = `stage:${stage}`;
+            return branch(stageKey, stage, stageItems, 1, () => {
+              return groupByValue(stageItems, gradeBandLabel)
+                .map(([grade, gradeItems]) => {
+                  const gradeKey = `${stageKey}/grade:${grade}`;
+                  return branch(gradeKey, grade, gradeItems, 2, () => {
+                    return groupByValue(gradeItems, bookLabel)
+                      .map(([book, bookItems]) => {
+                        const bookKey = `${gradeKey}/book:${book}`;
+                        return branch(bookKey, book, bookItems, 3, () => {
+                          return groupByValue(bookItems, chapterLabel)
+                            .map(([chapter, chapterItems]) => {
+                              const chapterKey = `${bookKey}/chapter:${chapter}`;
+                              return branch(chapterKey, chapter, chapterItems, 4, () => {
+                                return groupByValue(chapterItems, sectionLabel)
+                                  .map(([section, sectionItems]) => {
+                                    const sectionKey = `${chapterKey}/section:${section}`;
+                                    return branch(sectionKey, section, sectionItems, 5, () => leaves(sectionItems));
+                                  })
+                                  .join("");
+                              });
+                            })
+                            .join("");
+                        });
+                      })
+                      .join("");
+                  });
+                })
+                .join("");
+            });
+          })
+          .join("");
+        return `<div class="hierarchy-tree">${tree}</div>`;
+      }
+
+      function networkGroupKey(item, items) {
+        const subjectCount = new Set(items.map((record) => record.subject || "综合")).size;
+        if (subjectCount > 1) return item.subject || "综合";
+        const path = Array.isArray(item.theme_path) ? item.theme_path : [];
+        return path[1] || path[2] || item.subject || "综合";
+      }
+
+      function networkNodeRadius(count) {
+        if (count > 4000) return 2.3;
+        if (count > 1600) return 3.2;
+        if (count > 700) return 4.2;
+        return Math.max(9, Math.min(16, 14 - count / 45));
+      }
+
+      function renderNetworkLegend(nodes) {
+        return groupByValue(nodes, (node) => node.item.subject || "综合")
+          .map(([subject]) => `<span class="network-legend-item"><span class="network-dot" style="--dot-color:${subjectColor(subject)}"></span>${escapeHtml(subject)}</span>`)
+          .join("");
+      }
+
+      function networkScopeKey(source, scopeLabel, items, query, grade, subject) {
+        const treeKey = source === "home" ? selectedHomeTreeKey : knowledgeView;
+        const sampleIds = items.slice(0, 6).map((item) => item.id).join(",");
+        return [source, treeKey, scopeLabel, query, grade, subject, items.length, sampleIds].join("|");
+      }
+
+      function renderNetworkTooManyNotice(items, source, scopeLabel, scopeKey) {
+        const subjectSummary = groupByValue(items, (item) => item.subject || "综合")
+          .map(([subject, subjectItems]) => `${escapeHtml(subject)} ${subjectItems.length}`)
+          .join(" · ");
+        return `<div class="network-too-many">
+          <p class="network-too-many-title">当前层级节点过多，不便于展示</p>
+          <div class="hint">${escapeHtml(scopeLabel)} 当前包含 ${items.length} 个知识点。继续展开左侧知识树或使用搜索/年级/学科筛选，可以让关系图更清晰。</div>
+          ${subjectSummary ? `<div class="hint">${subjectSummary}</div>` : ""}
+          <div class="network-too-many-actions">
+            <button class="tiny-btn" type="button" data-network-expand="${escapeHtml(scopeKey)}" data-network-source="${escapeHtml(source)}">继续展示</button>
+            <span class="hint">节点少于或等于 ${networkAutoRenderLimit} 时会自动展示图谱。</span>
+          </div>
+        </div>`;
+      }
+
+      function shortNodeLabel(value) {
+        const text = String(value || "").replace(/[（(].*?[）)]/g, "").trim();
+        return text.length > 8 ? `${text.slice(0, 8)}…` : text;
+      }
+
+      function subjectColor(subject) {
+        const colors = {
+          "数学": "#2563eb",
+          "物理": "#7c3aed",
+          "化学": "#dc6803",
+          "生物": "#16a34a",
+          "综合": "#0f766e",
+        };
+        return colors[subject] || "#0f766e";
+      }
+
+      function buildNetworkSelection(items) {
+        const itemIdSet = new Set(items.map((item) => item.id));
+        const byId = new Map(items.map((item) => [item.id, item]));
+        const selected = [];
+        const selectedIds = new Set();
+        const addItem = (item) => {
+          if (!item || selectedIds.has(item.id) || selected.length >= networkGraphNodeLimit) return;
+          selected.push(item);
+          selectedIds.add(item.id);
+        };
+
+        items.slice(0, Math.min(60, items.length)).forEach(addItem);
+        for (const item of [...selected]) {
+          for (const relatedId of item.related || []) {
+            if (itemIdSet.has(relatedId)) addItem(byId.get(relatedId));
+            if (selected.length >= networkGraphNodeLimit) break;
+          }
+          if (selected.length >= networkGraphNodeLimit) break;
+        }
+        for (const item of items) {
+          addItem(item);
+          if (selected.length >= networkGraphNodeLimit) break;
+        }
+        return selected;
+      }
+
+      function renderNetworkGraph(items, source = "home", scopeLabel = "当前范围") {
+        if (!items.length) {
+          return '<div class="hint">没有匹配的知识点。可以清空搜索词或切换年级。</div>';
+        }
+        const query = source === "side" ? knowledgeSearch.value.trim() : homeKnowledgeSearch.value.trim();
+        const grade = source === "side" ? knowledgeGradeFilter.value : homeKnowledgeGradeFilter.value;
+        const subject = source === "side" ? knowledgeSubjectFilter.value : homeKnowledgeSubjectFilter.value;
+        const scopeKey = networkScopeKey(source, scopeLabel, items, query, grade, subject);
+        if (items.length > networkAutoRenderLimit && !expandedNetworkScopes.has(scopeKey)) {
+          return renderNetworkTooManyNotice(items, source, scopeLabel, scopeKey);
+        }
+        const nodes = buildNetworkSelection(items);
+        const nodeIds = new Set(nodes.map((item) => item.id));
+        const nodeLookup = new Map(nodes.map((item) => [item.id, item]));
+        const edges = [];
+        const edgeKeys = new Set();
+        nodes.forEach((item) => {
+          (item.related || []).forEach((relatedId) => {
+            if (!nodeIds.has(relatedId)) return;
+            const key = [item.id, relatedId].sort().join("__");
+            if (edgeKeys.has(key)) return;
+            edgeKeys.add(key);
+            edges.push({ source: item.id, target: relatedId });
+          });
+        });
+
+        const width = 1120;
+        const height = 720;
+        const centerX = width / 2;
+        const centerY = height / 2;
+        const groups = groupByValue(nodes, (item) => networkGroupKey(item, nodes));
+        const graphNodes = [];
+        groups.forEach(([groupName, groupItems], groupIndex) => {
+          const groupAngle = (Math.PI * 2 * groupIndex) / Math.max(1, groups.length) - Math.PI / 2;
+          const groupRadius = groups.length === 1 ? 0 : 86;
+          const groupX = centerX + Math.cos(groupAngle) * groupRadius;
+          const groupY = centerY + Math.sin(groupAngle) * groupRadius;
+          const innerRadius = Math.min(92, Math.max(34, 12 + groupItems.length * 1.08));
+          groupItems.forEach((item, itemIndex) => {
+            const itemAngle = (Math.PI * 2 * itemIndex) / Math.max(1, groupItems.length) + groupIndex * 0.53;
+            const ring = groupItems.length <= 1 ? 0 : innerRadius * (0.58 + (itemIndex % 3) * 0.22);
+            graphNodes.push({
+              id: item.id,
+              item,
+              x: Math.max(42, Math.min(width - 42, groupX + Math.cos(itemAngle) * ring)),
+              y: Math.max(42, Math.min(height - 42, groupY + Math.sin(itemAngle) * ring)),
+              vx: 0,
+              vy: 0,
+              group: groupName,
+              color: subjectColor(item.subject || "综合"),
+            });
+          });
+        });
+
+        const graphId = `knowledge-network-${++networkGraphSequence}`;
+        const edgeLimit = graphNodes.length > 2500 ? 900 : graphNodes.length > 700 ? 1200 : 560;
+        const graphEdges = edges
+          .filter((edge) => nodeLookup.has(edge.source) && nodeLookup.has(edge.target))
+          .slice(0, edgeLimit);
+        networkGraphStates.set(graphId, {
+          id: graphId,
+          width,
+          height,
+          nodes: graphNodes,
+          edges: graphEdges,
+          transform: { x: 0, y: 0, scale: 1 },
+          alpha: 0.9,
+          running: false,
+          dragging: null,
+          draggedRecently: false,
+          userTransformed: false,
+          fitted: false,
+          physicsEnabled: graphNodes.length <= networkPhysicsNodeLimit,
+        });
+
+        const byId = new Map(graphNodes.map((node) => [node.id, node]));
+        const edgeLines = graphEdges.map((edge, index) => {
+          const sourcePos = byId.get(edge.source);
+          const targetPos = byId.get(edge.target);
+          if (!sourcePos || !targetPos) return "";
+          return `<line class="network-edge" data-edge-index="${index}" x1="${sourcePos.x.toFixed(1)}" y1="${sourcePos.y.toFixed(1)}" x2="${targetPos.x.toFixed(1)}" y2="${targetPos.y.toFixed(1)}" />`;
+        }).join("");
+
+        const showNodeLabels = graphNodes.length <= networkLabelNodeLimit;
+        const denseGraph = graphNodes.length > networkLabelNodeLimit;
+        const nodeGroups = graphNodes.map((node) => {
+          const radius = networkNodeRadius(graphNodes.length);
+          return `<g class="network-node${denseGraph ? " dense" : ""}" data-node-id="${escapeHtml(node.id)}" data-knowledge-id="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="${escapeHtml(node.item.title || "知识点")}" transform="translate(${node.x.toFixed(1)} ${node.y.toFixed(1)})">
+            <title>${escapeHtml(`${node.item.subject || "综合"} / ${node.item.title || "知识点"}`)}</title>
+            <circle r="${radius}" fill="${node.color}" opacity="0.92"></circle>
+            ${showNodeLabels ? `<text y="${(radius + 13).toFixed(1)}">${escapeHtml(shortNodeLabel(node.item.title))}</text>` : ""}
+          </g>`;
+        }).join("");
+
+        const edgeNotice = graphEdges.length
+          ? `${graphEdges.length} 条可见连接`
+          : "当前筛选范围内缺少直接连接，已按知识点分组排布";
+        const actionHint = graphNodes.length > networkPhysicsNodeLimit
+          ? "大范围密集图支持缩放、拖拽空白处和点击节点；继续展开左侧层级后可拖拽节点"
+          : "滚轮缩放，拖拽节点或空白处";
+        const legend = renderNetworkLegend(graphNodes);
+        return `<div class="network-wrap" data-graph-id="${graphId}">
+          <div class="network-meta">
+            <span>${escapeHtml(scopeLabel)}：显示 ${graphNodes.length}/${items.length} 个节点</span>
+            <span class="network-legend">${legend}</span>
+            <span class="network-hint">${edgeNotice} · ${actionHint}</span>
+          </div>
+          <svg class="network-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="知识点网状图谱">
+            <rect class="network-bg" x="0" y="0" width="${width}" height="${height}"></rect>
+            <g class="network-viewport">
+              <g class="network-edges">${edgeLines}</g>
+              <g class="network-nodes">${nodeGroups}</g>
+            </g>
+          </svg>
+        </div>`;
+      }
+
+      function renderKnowledgeGraph(items) {
+        return renderNetworkGraph(items, "side", "侧栏筛选范围");
+      }
+
+      function renderHomeKnowledgeGraph(items) {
+        if (items.length > knowledgeRenderLimit && !homeKnowledgeSearch.value.trim() && !homeKnowledgeGradeFilter.value && !homeKnowledgeSubjectFilter.value) {
+          return renderNetworkGraph(items, "home", selectedHomeTreeLabel || "全库概览");
+        }
+        return renderNetworkGraph(items, "home", selectedHomeTreeLabel || "当前筛选范围");
+      }
+
+      function bindHomeTreeActions() {
+        homeTreeContent.querySelectorAll("[data-tree-key]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const key = button.dataset.treeKey || "";
+            const scope = homeTreeScopes.get(key);
+            if (!scope) return;
+            if (expandedHomeTreeKeys.has(key)) {
+              expandedHomeTreeKeys.delete(key);
+            } else {
+              expandedHomeTreeKeys.add(key);
+            }
+            selectHomeTreeScope(key, scope.label, scope.items);
+          });
+        });
+      }
+
+      function bindNetworkGraphs(container) {
+        container.querySelectorAll(".network-wrap[data-graph-id]").forEach((wrap) => {
+          if (wrap.dataset.bound === "true") return;
+          wrap.dataset.bound = "true";
+          const state = networkGraphStates.get(wrap.dataset.graphId);
+          if (!state) return;
+          const svg = wrap.querySelector(".network-svg");
+          const viewport = wrap.querySelector(".network-viewport");
+          const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
+
+          function svgPoint(event) {
+            const rect = svg.getBoundingClientRect();
+            const rawX = ((event.clientX - rect.left) / Math.max(1, rect.width)) * state.width;
+            const rawY = ((event.clientY - rect.top) / Math.max(1, rect.height)) * state.height;
+            return {
+              x: (rawX - state.transform.x) / state.transform.scale,
+              y: (rawY - state.transform.y) / state.transform.scale,
+              rawX,
+              rawY,
+            };
+          }
+
+          function applyTransform() {
+            viewport.setAttribute(
+              "transform",
+              `translate(${state.transform.x.toFixed(2)} ${state.transform.y.toFixed(2)}) scale(${state.transform.scale.toFixed(3)})`,
+            );
+          }
+
+          function graphBounds(padding = 12) {
+            if (!state.nodes.length) {
+              return { minX: 0, minY: 0, maxX: state.width, maxY: state.height };
+            }
+            const xs = state.nodes.map((node) => node.x);
+            const ys = state.nodes.map((node) => node.y);
+            return {
+              minX: Math.min(...xs) - padding,
+              minY: Math.min(...ys) - padding,
+              maxX: Math.max(...xs) + padding,
+              maxY: Math.max(...ys) + padding,
+            };
+          }
+
+          function fitGraphToViewport(force = false) {
+            if (state.userTransformed && !force) return;
+            const bounds = graphBounds(state.nodes.length > networkLabelNodeLimit ? 58 : 36);
+            const graphWidth = Math.max(1, bounds.maxX - bounds.minX);
+            const graphHeight = Math.max(1, bounds.maxY - bounds.minY);
+            const maxScale = state.nodes.length > networkLabelNodeLimit ? 1.08 : 1.75;
+            const fitScale = Math.min(state.width / graphWidth, state.height / graphHeight) * 0.92;
+            const scale = Math.max(0.08, Math.min(maxScale, fitScale));
+            state.transform.scale = scale;
+            state.transform.x = (state.width - graphWidth * scale) / 2 - bounds.minX * scale;
+            state.transform.y = (state.height - graphHeight * scale) / 2 - bounds.minY * scale;
+            applyTransform();
+          }
+
+          function updateGraphDom() {
+            wrap.querySelectorAll(".network-edge").forEach((edgeEl) => {
+              const edge = state.edges[Number(edgeEl.dataset.edgeIndex)];
+              const source = nodeById.get(edge.source);
+              const target = nodeById.get(edge.target);
+              if (!source || !target) return;
+              edgeEl.setAttribute("x1", source.x.toFixed(1));
+              edgeEl.setAttribute("y1", source.y.toFixed(1));
+              edgeEl.setAttribute("x2", target.x.toFixed(1));
+              edgeEl.setAttribute("y2", target.y.toFixed(1));
+            });
+            wrap.querySelectorAll(".network-node").forEach((nodeEl) => {
+              const node = nodeById.get(nodeEl.dataset.nodeId);
+              if (!node) return;
+              nodeEl.setAttribute("transform", `translate(${node.x.toFixed(1)} ${node.y.toFixed(1)})`);
+            });
+          }
+
+          function tickGraph() {
+            if (!state.physicsEnabled) {
+              fitGraphToViewport(false);
+              state.running = false;
+              return;
+            }
+            const alpha = state.alpha;
+            const centerX = state.width / 2;
+            const centerY = state.height / 2;
+            const targetSpacing = Math.max(30, Math.min(48, 46 - state.nodes.length / 24));
+            const repelStrength = targetSpacing * targetSpacing * 0.007;
+            for (let i = 0; i < state.nodes.length; i += 1) {
+              const a = state.nodes[i];
+              for (let j = i + 1; j < state.nodes.length; j += 1) {
+                const b = state.nodes[j];
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                let dist2 = dx * dx + dy * dy;
+                if (dist2 < 1) {
+                  dx = (Math.random() - 0.5) * 2;
+                  dy = (Math.random() - 0.5) * 2;
+                  dist2 = dx * dx + dy * dy;
+                }
+                const force = Math.min(0.75, repelStrength / dist2) * alpha;
+                a.vx += dx * force;
+                a.vy += dy * force;
+                b.vx -= dx * force;
+                b.vy -= dy * force;
+              }
+            }
+
+            state.edges.forEach((edge) => {
+              const source = nodeById.get(edge.source);
+              const target = nodeById.get(edge.target);
+              if (!source || !target) return;
+              const dx = target.x - source.x;
+              const dy = target.y - source.y;
+              const distance = Math.max(1, Math.hypot(dx, dy));
+              const desired = targetSpacing * 1.08;
+              const force = (distance - desired) * 0.009 * alpha;
+              const fx = (dx / distance) * force;
+              const fy = (dy / distance) * force;
+              source.vx += fx;
+              source.vy += fy;
+              target.vx -= fx;
+              target.vy -= fy;
+            });
+
+            state.nodes.forEach((node) => {
+              if (state.dragging === node.id) return;
+              const groupPull = node.group ? 0.0007 : 0;
+              node.vx += (centerX - node.x) * (0.0009 + groupPull) * alpha;
+              node.vy += (centerY - node.y) * (0.0009 + groupPull) * alpha;
+              node.vx *= 0.88;
+              node.vy *= 0.88;
+              node.x += node.vx;
+              node.y += node.vy;
+            });
+            updateGraphDom();
+            if (!state.userTransformed && (state.alpha > 0.25 || !state.fitted)) {
+              fitGraphToViewport(false);
+              state.fitted = true;
+            }
+            state.alpha *= 0.965;
+            if (state.alpha > 0.018 || state.dragging) {
+              window.requestAnimationFrame(tickGraph);
+            } else {
+              fitGraphToViewport(false);
+              state.running = false;
+            }
+          }
+
+          function restartGraph() {
+            if (!state.physicsEnabled) return;
+            state.alpha = Math.max(state.alpha, 0.45);
+            if (!state.running) {
+              state.running = true;
+              window.requestAnimationFrame(tickGraph);
+            }
+          }
+
+          svg.addEventListener("wheel", (event) => {
+            event.preventDefault();
+            state.userTransformed = true;
+            const point = svgPoint(event);
+            const nextScale = Math.max(0.08, Math.min(4.5, state.transform.scale * (event.deltaY > 0 ? 0.9 : 1.1)));
+            state.transform.x = point.rawX - point.x * nextScale;
+            state.transform.y = point.rawY - point.y * nextScale;
+            state.transform.scale = nextScale;
+            applyTransform();
+          }, { passive: false });
+
+          let panStart = null;
+          svg.addEventListener("pointerdown", (event) => {
+            if (event.target.closest(".network-node")) return;
+            state.userTransformed = true;
+            panStart = {
+              x: event.clientX,
+              y: event.clientY,
+              tx: state.transform.x,
+              ty: state.transform.y,
+            };
+            svg.classList.add("dragging");
+            svg.setPointerCapture?.(event.pointerId);
+          });
+          svg.addEventListener("pointermove", (event) => {
+            if (!panStart) return;
+            const rect = svg.getBoundingClientRect();
+            state.transform.x = panStart.tx + ((event.clientX - panStart.x) / Math.max(1, rect.width)) * state.width;
+            state.transform.y = panStart.ty + ((event.clientY - panStart.y) / Math.max(1, rect.height)) * state.height;
+            applyTransform();
+          });
+          const endPan = () => {
+            panStart = null;
+            svg.classList.remove("dragging");
+          };
+          svg.addEventListener("pointerup", endPan);
+          svg.addEventListener("pointercancel", endPan);
+
+          if (state.physicsEnabled) wrap.querySelectorAll(".network-node").forEach((nodeEl) => {
+            nodeEl.addEventListener("pointerdown", (event) => {
+              event.stopPropagation();
+              const node = nodeById.get(nodeEl.dataset.nodeId);
+              if (!node) return;
+              const point = svgPoint(event);
+              state.dragging = node.id;
+              state.draggedRecently = false;
+              state.userTransformed = true;
+              node.vx = 0;
+              node.vy = 0;
+              node.x = point.x;
+              node.y = point.y;
+              nodeEl.setPointerCapture?.(event.pointerId);
+              restartGraph();
+            });
+            nodeEl.addEventListener("pointermove", (event) => {
+              if (state.dragging !== nodeEl.dataset.nodeId) return;
+              event.stopPropagation();
+              const node = nodeById.get(nodeEl.dataset.nodeId);
+              const point = svgPoint(event);
+              if (!node) return;
+              if (Math.hypot(node.x - point.x, node.y - point.y) > 2) {
+                state.draggedRecently = true;
+              }
+              node.x = point.x;
+              node.y = point.y;
+              updateGraphDom();
+              restartGraph();
+            });
+            const endDrag = () => {
+              state.dragging = null;
+              window.setTimeout(() => {
+                state.draggedRecently = false;
+              }, 120);
+            };
+            nodeEl.addEventListener("pointerup", endDrag);
+            nodeEl.addEventListener("pointercancel", endDrag);
+          });
+
+          applyTransform();
+          fitGraphToViewport(true);
+          restartGraph();
+        });
+      }
+
+      function bindNetworkExpandActions(container) {
+        container.querySelectorAll("[data-network-expand]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const scopeKey = button.dataset.networkExpand || "";
+            if (!scopeKey) return;
+            expandedNetworkScopes.add(scopeKey);
+            if (button.dataset.networkSource === "home") {
+              renderHomeKnowledgeIndex();
+            } else {
+              renderKnowledgeIndex();
+            }
+          });
+        });
+      }
+
+      function bindKnowledgeActions(container = knowledgeContent, openWorkbench = false) {
+        container.querySelectorAll("[data-knowledge-id]").forEach((entry) => {
+          entry.addEventListener("click", () => {
+            const graphWrap = entry.closest(".network-wrap");
+            const graphState = graphWrap ? networkGraphStates.get(graphWrap.dataset.graphId) : null;
+            if (graphState?.draggedRecently) return;
+            const item = knowledgeItems.find((record) => record.id === entry.dataset.knowledgeId);
+            if (!item) return;
+            openKnowledgePreview(item, openWorkbench);
+          });
+          entry.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            const item = knowledgeItems.find((record) => record.id === entry.dataset.knowledgeId);
+            if (!item) return;
+            openKnowledgePreview(item, openWorkbench);
+          });
+        });
+      }
+
+      function renderKnowledgeStats(items) {
+        const grades = new Set(items.map((item) => item.grade_label || "通用"));
+        const subjects = new Set(items.map((item) => item.subject || "综合"));
+        const themes = new Set(items.map(themeLabel));
+        knowledgeStats.innerHTML = [
+          ["知识点", items.length],
+          ["年级", grades.size],
+          ["学科", subjects.size],
+          ["主题", themes.size],
+        ].map(([label, value]) => `<span class="knowledge-stat"><strong>${value}</strong> ${label}</span>`).join("");
+      }
+
+      function renderHomeKnowledgeIndex() {
+        const items = filteredHomeKnowledgeItems();
+        const filteredIds = new Set(items.map((item) => item.id));
+        if (selectedHomeTreeKey && !selectedHomeTreeItems.some((item) => filteredIds.has(item.id))) {
+          resetHomeTreeScope();
+        }
+        const graphItems = selectedHomeTreeKey
+          ? selectedHomeTreeItems.filter((item) => filteredIds.has(item.id))
+          : items;
+        knowledgeHomeSummary.textContent = knowledgeItems.length
+          ? `已载入 ${knowledgeItems.length} 个知识点，覆盖数学、物理、化学、生物；当前筛选显示 ${items.length} 个${selectedHomeTreeLabel ? `，右侧聚焦：${selectedHomeTreeLabel}` : ""}。`
+          : "还没有可用知识索引。";
+        renderKnowledgeStats(items);
+        renderSubjectGateway(items);
+        homeTreeContent.innerHTML = renderHomeKnowledgeTree(items);
+        homeGraphContent.innerHTML = renderHomeKnowledgeGraph(graphItems);
+        bindOverviewActions(homeTreeContent);
+        bindOverviewActions(homeGraphContent);
+        bindHomeTreeActions();
+        bindNetworkExpandActions(homeGraphContent);
+        bindNetworkGraphs(homeGraphContent);
+        bindKnowledgeActions(homeTreeContent, true);
+        bindKnowledgeActions(homeGraphContent, true);
+      }
+
+      function renderKnowledgeIndex() {
+        const items = filteredKnowledgeItems();
+        knowledgeTreeBtn.classList.toggle("active", knowledgeView === "tree");
+        knowledgeGraphBtn.classList.toggle("active", knowledgeView === "graph");
+        knowledgeContent.innerHTML = knowledgeView === "tree"
+          ? renderKnowledgeTree(items)
+          : renderKnowledgeGraph(items);
+        bindNetworkExpandActions(knowledgeContent);
+        bindNetworkGraphs(knowledgeContent);
+        bindKnowledgeActions(knowledgeContent, false);
+      }
+
+      async function loadKnowledgeIndex() {
+        knowledgeContent.innerHTML = '<div class="hint">正在加载知识索引库...</div>';
+        homeTreeContent.innerHTML = '<div class="hint">正在加载知识树...</div>';
+        homeGraphContent.innerHTML = '<div class="hint">正在加载知识图谱...</div>';
+        try {
+          const res = await fetch("/api/knowledge-index", { cache: "no-store" });
+          const contentType = res.headers.get("content-type") || "";
+          if (!contentType.includes("application/json")) {
+            const text = await res.text();
+            const pageHint = text.trim().startsWith("<")
+              ? "接口返回了 HTML 页面，通常是打开了旧服务端口或服务未重启。"
+              : "接口没有返回 JSON。";
+            throw new Error(`${pageHint} 请刷新 http://127.0.0.1:8765 或 http://127.0.0.1:8766。`);
+          }
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "知识索引读取失败");
+          knowledgeItems = data.items || [];
+          knowledgeIndexLoaded = true;
+          updateKnowledgeGradeFilter();
+          renderKnowledgeIndex();
+          renderHomeKnowledgeIndex();
+        } catch (error) {
+          knowledgeContent.innerHTML = `<div class="hint">${escapeHtml(error.message)}</div>`;
+          homeTreeContent.innerHTML = `<div class="hint">${escapeHtml(error.message)}</div>`;
+          homeGraphContent.innerHTML = `<div class="hint">${escapeHtml(error.message)}</div>`;
+        }
+      }
+
+      function renderInlineMarkdown(value) {
+        function renderInlineText(segment) {
+          let html = escapeHtml(segment);
+          html = html.replace(
+          /\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+|#[^)\s]+|\/[^)\s]*)\)/g,
+          '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+          );
+          html = html.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
+          html = html.replace(/__([\s\S]+?)__/g, "<strong>$1</strong>");
+          html = html.replace(/(^|[^\*])\*([^\*\n]+)\*/g, "$1<em>$2</em>");
+          html = html.replace(/(^|[^_])_([^_\n]+)_/g, "$1<em>$2</em>");
+          return html;
+        }
+
+        const source = String(value || "");
+        const parts = [];
+        let cursor = 0;
+        const codeRegex = /`([^`\n]+)`/g;
+        let match;
+        while ((match = codeRegex.exec(source)) !== null) {
+          if (match.index > cursor) {
+            parts.push(renderInlineText(source.slice(cursor, match.index)));
+          }
+          parts.push(`<code>${escapeHtml(match[1])}</code>`);
+          cursor = match.index + match[0].length;
+        }
+        if (cursor < source.length) {
+          parts.push(renderInlineText(source.slice(cursor)));
+        }
+        return parts.join("");
+      }
+
+      function splitTableRow(line) {
+        const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+        const cells = [];
+        let cell = "";
+        let escaped = false;
+        for (const char of trimmed) {
+          if (escaped) {
+            cell += char;
+            escaped = false;
+            continue;
+          }
+          if (char === "\\") {
+            escaped = true;
+            continue;
+          }
+          if (char === "|") {
+            cells.push(cell.trim());
+            cell = "";
+            continue;
+          }
+          cell += char;
+        }
+        cells.push(cell.trim());
+        return cells;
+      }
+
+      function isTableRow(line) {
+        return line.includes("|") && splitTableRow(line).length >= 2;
+      }
+
+      function isTableDivider(line) {
+        if (!isTableRow(line)) return false;
+        return splitTableRow(line).every((cell) => /^:?-{3,}:?$/.test(cell.trim()));
+      }
+
+      function tableAlign(cell) {
+        const value = cell.trim();
+        if (value.startsWith(":") && value.endsWith(":")) return "center";
+        if (value.endsWith(":")) return "right";
+        return "left";
+      }
+
+      function renderTable(header, divider, rows) {
+        const aligns = divider.map(tableAlign);
+        const columnCount = Math.max(header.length, ...rows.map((row) => row.length), aligns.length);
+        const styleFor = (index) => ` style="text-align:${aligns[index] || "left"}"`;
+        const normalized = (row) => Array.from({ length: columnCount }, (_, index) => row[index] || "");
+        const headerLabels = normalized(header).map((cell, index) => cell || `第${index + 1}列`);
+        const head = normalized(header)
+          .map((cell, index) => `<th${styleFor(index)}>${renderInlineMarkdown(cell)}</th>`)
+          .join("");
+        const body = rows
+          .map((row) => {
+            const cells = normalized(row)
+              .map((cell, index) => {
+                const label = escapeHtml(headerLabels[index]);
+                return `<td${styleFor(index)} data-label="${label}">${renderInlineMarkdown(cell)}</td>`;
+              })
+              .join("");
+            return `<tr>${cells}</tr>`;
+          })
+          .join("");
+        return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+      }
+
+      function renderMarkdown(text) {
+        const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+        const html = [];
+        let paragraph = [];
+        let listType = null;
+        let inCodeBlock = false;
+        let codeLanguage = "";
+        let codeLines = [];
+
+        function flushParagraph() {
+          if (!paragraph.length) return;
+          html.push(`<p>${renderInlineMarkdown(paragraph.join(" "))}</p>`);
+          paragraph = [];
+        }
+
+        function closeList() {
+          if (!listType) return;
+          html.push(`</${listType}>`);
+          listType = null;
+        }
+
+        function openList(type) {
+          if (listType === type) return;
+          closeList();
+          html.push(`<${type}>`);
+          listType = type;
+        }
+
+        function nextNonBlankLine(startIndex) {
+          for (let nextIndex = startIndex; nextIndex < lines.length; nextIndex += 1) {
+            const nextLine = lines[nextIndex].trim();
+            if (nextLine) return nextLine;
+          }
+          return "";
+        }
+
+        function lineStartsList(lineText, type) {
+          if (type === "ol") return /^\d+[.)、]\s+/.test(lineText);
+          if (type === "ul") return /^[-*+]\s+/.test(lineText);
+          return false;
+        }
+
+        function flushCodeBlock() {
+          const className = codeLanguage ? ` class="language-${escapeHtml(codeLanguage)}"` : "";
+          html.push(`<pre><code${className}>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+          inCodeBlock = false;
+          codeLanguage = "";
+          codeLines = [];
+        }
+
+        let index = 0;
+        while (index < lines.length) {
+          const rawLine = lines[index];
+          const line = rawLine.trimEnd();
+
+          const fence = /^```([A-Za-z0-9_-]*)\s*$/.exec(line.trim());
+          if (fence) {
+            flushParagraph();
+            closeList();
+            if (inCodeBlock) {
+              flushCodeBlock();
+            } else {
+              inCodeBlock = true;
+              codeLanguage = fence[1] || "";
+              codeLines = [];
+            }
+            index += 1;
+            continue;
+          }
+
+          if (inCodeBlock) {
+            codeLines.push(rawLine);
+            index += 1;
+            continue;
+          }
+
+          if (!line.trim()) {
+            flushParagraph();
+            if (listType && lineStartsList(nextNonBlankLine(index + 1), listType)) {
+              index += 1;
+              continue;
+            }
+            closeList();
+            index += 1;
+            continue;
+          }
+
+          if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+            flushParagraph();
+            closeList();
+            html.push("<hr />");
+            index += 1;
+            continue;
+          }
+
+          if (isTableRow(line) && lines[index + 1] && isTableDivider(lines[index + 1])) {
+            flushParagraph();
+            closeList();
+            const header = splitTableRow(line);
+            const divider = splitTableRow(lines[index + 1]);
+            const rows = [];
+            index += 2;
+            while (index < lines.length && lines[index].trim() && isTableRow(lines[index])) {
+              rows.push(splitTableRow(lines[index]));
+              index += 1;
+            }
+            html.push(renderTable(header, divider, rows));
+            continue;
+          }
+
+          const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+          if (heading) {
+            flushParagraph();
+            closeList();
+            const level = heading[1].length;
+            html.push(`<h${level}>${renderInlineMarkdown(heading[2].trim())}</h${level}>`);
+            index += 1;
+            continue;
+          }
+
+          const quote = /^\s*>\s?(.*)$/.exec(line);
+          if (quote) {
+            flushParagraph();
+            closeList();
+            const quoteLines = [];
+            while (index < lines.length) {
+              const quoteMatch = /^\s*>\s?(.*)$/.exec(lines[index].trimEnd());
+              if (!quoteMatch) break;
+              quoteLines.push(quoteMatch[1]);
+              index += 1;
+            }
+            html.push(`<blockquote>${renderMarkdown(quoteLines.join("\n"))}</blockquote>`);
+            continue;
+          }
+
+          const bullet = /^\s*[-*+]\s+(?:\[( |x|X)\]\s+)?(.+)$/.exec(line);
+          if (bullet) {
+            flushParagraph();
+            openList("ul");
+            const checkbox = bullet[1]
+              ? `<input type="checkbox" disabled ${bullet[1].toLowerCase() === "x" ? "checked" : ""} /> `
+              : "";
+            html.push(`<li>${checkbox}${renderInlineMarkdown(bullet[2])}</li>`);
+            index += 1;
+            continue;
+          }
+
+          const ordered = /^\s*\d+[.)、]\s+(.+)$/.exec(line);
+          if (ordered) {
+            flushParagraph();
+            openList("ol");
+            html.push(`<li>${renderInlineMarkdown(ordered[1])}</li>`);
+            index += 1;
+            continue;
+          }
+
+          closeList();
+          paragraph.push(line.trim());
+          index += 1;
+        }
+
+        if (inCodeBlock) flushCodeBlock();
+        flushParagraph();
+        closeList();
+        return html.join("");
+      }
+
+      function groupHistory(items) {
+        return items.reduce((groups, item) => {
+          const key = item.subject || "综合";
+          if (!groups[key]) groups[key] = [];
+          groups[key].push(item);
+          return groups;
+        }, {});
+      }
+
+      function formatReviewTime(value) {
+        if (!value) return "已完成主要复习";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        const now = new Date();
+        const sameYear = date.getFullYear() === now.getFullYear();
+        return date.toLocaleString("zh-CN", {
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          ...(sameYear ? {} : { year: "numeric" }),
+        });
+      }
+
+      function openHistoryRecord(item) {
+        material.value = item.material || "";
+        charCount.textContent = `${material.value.trim().length} 字`;
+        sourceLabel.textContent = `${item.subject || "综合"} / ${item.material_type || "历史记录"}`;
+        setMessage("", "");
+        result.className = "result";
+        result.innerHTML = renderMarkdown(item.content || "");
+        result.scrollTop = 0;
+      }
+
+      async function markReviewed(id) {
+        const res = await fetch("/api/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "复习状态更新失败");
+        renderHistory(data.items || []);
+        return data.items || [];
+      }
+
+      function dueReviewItems(items = historyItems) {
+        return (items || []).filter((item) => item.review_due);
+      }
+
+      function updateReviewReminderButton() {
+        const count = dueReviewItems().length;
+        reviewReminderBtn.textContent = count ? `复习提醒(${count})` : "复习提醒";
+        reviewReminderBtn.classList.toggle("due", count > 0);
+      }
+
+      function closeReviewModal() {
+        reviewModal.classList.add("hidden");
+      }
+
+      function renderDueReviewList(items = historyItems) {
+        const dueItems = dueReviewItems(items);
+        if (!dueItems.length) {
+          reviewDueList.innerHTML = '<div class="hint">当前没有到期需要复习的知识点。</div>';
+          return;
+        }
+
+        reviewDueList.innerHTML = dueItems
+          .map((item) => {
+            const itemId = String(item.id || "");
+            const dueText = item.next_review_at
+              ? `${formatReviewTime(item.next_review_at)}（${item.next_review_label || "复习"}）`
+              : "已完成主要复习";
+            return `<div class="review-due-item">
+              <span class="review-due-title">${escapeHtml(item.title || "未命名材料")}</span>
+              <span class="review-due-meta">${escapeHtml(item.subject || "综合")} / ${escapeHtml(item.material_type || "综合学习材料")}</span>
+              <span class="review-due-meta">应复习时间：${escapeHtml(dueText)}</span>
+              <div class="review-due-actions">
+                <button class="tiny-btn" type="button" data-review-open="${escapeHtml(itemId)}">查看</button>
+                <button class="tiny-btn secondary" type="button" data-review-complete="${escapeHtml(itemId)}">完成复习</button>
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        reviewDueList.querySelectorAll("[data-review-open]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const item = historyItems.find((record) => String(record.id || "") === button.dataset.reviewOpen);
+            if (!item) return;
+            openHistoryRecord(item);
+            closeReviewModal();
+          });
+        });
+
+        reviewDueList.querySelectorAll("[data-review-complete]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            button.textContent = "更新中";
+            try {
+              const items = await markReviewed(button.dataset.reviewComplete);
+              renderDueReviewList(items);
+            } catch (error) {
+              setMessage("error", error.message);
+              button.disabled = false;
+              button.textContent = "完成复习";
+            }
+          });
+        });
+      }
+
+      async function refreshReviewReminders() {
+        reviewDueList.innerHTML = '<div class="hint">正在读取复习提醒...</div>';
+        const items = await loadHistory();
+        renderDueReviewList(items || historyItems);
+      }
+
+      async function openReviewModal() {
+        reviewModal.classList.remove("hidden");
+        await refreshReviewReminders();
+      }
+
+      function updateDeleteButtons() {
+        deleteModeBtn.classList.toggle("hidden", historyDeleteMode);
+        deleteModeBtn.disabled = historyItems.length === 0;
+        confirmDeleteBtn.classList.toggle("hidden", !historyDeleteMode);
+        cancelDeleteBtn.classList.toggle("hidden", !historyDeleteMode);
+        confirmDeleteBtn.textContent = selectedHistoryIds.size
+          ? `确认(${selectedHistoryIds.size})`
+          : "确认";
+        confirmDeleteBtn.disabled = selectedHistoryIds.size === 0;
+      }
+
+      function setDeleteMode(enabled) {
+        historyDeleteMode = enabled;
+        if (!enabled) selectedHistoryIds = new Set();
+        renderHistory(historyItems);
+      }
+
+      async function deleteSelectedHistory() {
+        const ids = Array.from(selectedHistoryIds);
+        if (!ids.length) return;
+        const ok = window.confirm(`确认删除 ${ids.length} 条历史记录？删除后不能恢复。`);
+        if (!ok) return;
+
+        confirmDeleteBtn.disabled = true;
+        confirmDeleteBtn.textContent = "删除中";
+        const res = await fetch("/api/history/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "删除失败");
+        historyDeleteMode = false;
+        selectedHistoryIds = new Set();
+        renderHistory(data.items || []);
+      }
+
+      function renderHistory(items) {
+        items = items || [];
+        historyItems = items;
+        historyCount.textContent = `${items.length} 条`;
+        updateReviewReminderButton();
+        if (!items.length) {
+          historyList.innerHTML = '<div class="hint">还没有历史记录。</div>';
+          updateDeleteButtons();
+          return;
+        }
+
+        const groups = groupHistory(items);
+        historyList.innerHTML = Object.entries(groups)
+          .map(([type, records]) => {
+            const rows = records
+              .map((item) => {
+                const encoded = encodeURIComponent(JSON.stringify(item));
+                const reviewText = item.next_review_at
+                  ? `下次复习：${formatReviewTime(item.next_review_at)}（${item.next_review_label || "复习"}）`
+                  : "复习：已完成主要复习";
+                const dueClass = item.review_due ? " due" : "";
+                const itemId = String(item.id || "");
+                const checked = selectedHistoryIds.has(itemId) ? "checked" : "";
+                const selectBox = historyDeleteMode
+                  ? `<input class="history-check" type="checkbox" data-select-id="${escapeHtml(itemId)}" ${checked} />`
+                  : "";
+                const reviewButton = item.next_review_at && !historyDeleteMode
+                  ? `<button class="review-btn" type="button" data-review-id="${escapeHtml(item.id || "")}">完成复习</button>`
+                  : "";
+                const selectingClass = historyDeleteMode ? " selecting" : "";
+                return `<div class="history-item${selectingClass}" role="button" tabindex="0" data-item="${encoded}" data-id="${escapeHtml(itemId)}">
+                  ${selectBox}
+                  <span class="history-title">${escapeHtml(item.title || "未命名材料")}</span>
+                  <span class="history-meta">${escapeHtml(item.material_type || "综合学习材料")}</span>
+                  <span class="history-time">${escapeHtml((item.created_at || "").replace("T", " "))}</span>
+                  <span class="history-review${dueClass}">${escapeHtml(reviewText)}</span>
+                  ${reviewButton}
+                </div>`;
+              })
+              .join("");
+            return `<div class="history-group"><div class="history-type">${escapeHtml(type)}</div>${rows}</div>`;
+          })
+          .join("");
+
+        historyList.querySelectorAll(".history-item").forEach((entry) => {
+          const toggleSelected = () => {
+            const id = entry.dataset.id || "";
+            if (!id) return;
+            if (selectedHistoryIds.has(id)) {
+              selectedHistoryIds.delete(id);
+            } else {
+              selectedHistoryIds.add(id);
+            }
+            renderHistory(historyItems);
+          };
+          const openEntry = () => {
+            if (historyDeleteMode) {
+              toggleSelected();
+              return;
+            }
+            const item = JSON.parse(decodeURIComponent(entry.dataset.item));
+            openHistoryRecord(item);
+          };
+          entry.addEventListener("click", openEntry);
+          entry.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              openEntry();
+            }
+          });
+        });
+
+        historyList.querySelectorAll(".review-btn").forEach((button) => {
+          button.addEventListener("click", async (event) => {
+            event.stopPropagation();
+            button.disabled = true;
+            button.textContent = "已记录";
+            try {
+              await markReviewed(button.dataset.reviewId);
+            } catch (error) {
+              setMessage("error", error.message);
+              button.disabled = false;
+              button.textContent = "完成复习";
+            }
+          });
+        });
+
+        historyList.querySelectorAll(".history-check").forEach((checkbox) => {
+          checkbox.addEventListener("click", (event) => {
+            event.stopPropagation();
+            const id = checkbox.dataset.selectId || "";
+            if (!id) return;
+            if (checkbox.checked) {
+              selectedHistoryIds.add(id);
+            } else {
+              selectedHistoryIds.delete(id);
+            }
+            updateDeleteButtons();
+          });
+        });
+
+        updateDeleteButtons();
+      }
+
+      async function loadHistory() {
+        try {
+          const res = await fetch("/api/history");
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "历史读取失败");
+          renderHistory(data.items || []);
+          return data.items || [];
+        } catch (error) {
+          historyList.innerHTML = `<div class="hint">${escapeHtml(error.message)}</div>`;
+          updateReviewReminderButton();
+          return historyItems;
+        }
+      }
+
+      async function loadConfigStatus() {
+        try {
+          const res = await fetch("/api/config-status");
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "配置读取失败");
+          const gradeText = currentGradeLabel();
+          configStatus.textContent = data.configured
+            ? `API 已配置 · ${gradeText}`
+            : `本地规则 · ${gradeText}`;
+        } catch (error) {
+          configStatus.textContent = error.message;
+        }
+      }
+
+      function startProgress() {
+        const steps = [
+          "正在识别知识属性...",
+          "正在确认需要掌握的水平...",
+          "正在设计联想方案...",
+          "正在检验联想是否合适...",
+          "正在调整并生成最终方案...",
+        ];
+        let index = 0;
+        setMessage("progress", steps[index]);
+        progressTimer = window.setInterval(() => {
+          index = Math.min(index + 1, steps.length - 1);
+          setMessage("progress", steps[index]);
+        }, 900);
+      }
+
+      function stopProgress() {
+        if (progressTimer) {
+          window.clearInterval(progressTimer);
+          progressTimer = null;
+        }
+      }
+
+      function initResizableLayout() {
+        if (!layout) return;
+        const storageKey = "memoryCoach.columnWidths";
+        const minWidths = { history: 220, material: 320, result: 360 };
+        const panels = {
+          history: layout.querySelector(".history-panel"),
+          material: layout.querySelector(".input-panel"),
+          result: layout.querySelector(".result-panel"),
+        };
+        const handles = Array.from(layout.querySelectorAll(".resize-handle"));
+        const isDesktop = () => window.matchMedia("(min-width: 1101px)").matches;
+        const handleSpace = () => handles.reduce((sum, handle) => sum + handle.getBoundingClientRect().width, 0);
+        const availableWidth = () => Math.max(0, layout.clientWidth - handleSpace());
+
+        function clampWidths(widths) {
+          const next = {
+            history: Math.max(minWidths.history, widths.history || minWidths.history),
+            material: Math.max(minWidths.material, widths.material || minWidths.material),
+            result: Math.max(minWidths.result, widths.result || minWidths.result),
+          };
+          const available = availableWidth();
+          const minTotal = minWidths.history + minWidths.material + minWidths.result;
+          if (available <= minTotal) return { ...minWidths };
+
+          let total = next.history + next.material + next.result;
+          if (total > available) {
+            const overflow = total - available;
+            const flexible =
+              next.history - minWidths.history +
+              next.material - minWidths.material +
+              next.result - minWidths.result;
+            if (flexible > 0) {
+              next.history -= overflow * ((next.history - minWidths.history) / flexible);
+              next.material -= overflow * ((next.material - minWidths.material) / flexible);
+              next.result -= overflow * ((next.result - minWidths.result) / flexible);
+            }
+          }
+
+          total = next.history + next.material + next.result;
+          if (total < available) {
+            next.result += available - total;
+          }
+          return {
+            history: Math.round(Math.max(minWidths.history, next.history)),
+            material: Math.round(Math.max(minWidths.material, next.material)),
+            result: Math.round(Math.max(minWidths.result, next.result)),
+          };
+        }
+
+        function currentWidths() {
+          return {
+            history: panels.history.getBoundingClientRect().width,
+            material: panels.material.getBoundingClientRect().width,
+            result: panels.result.getBoundingClientRect().width,
+          };
+        }
+
+        function applyWidths(widths, persist = false) {
+          if (!isDesktop()) return;
+          const next = clampWidths(widths);
+          layout.style.setProperty("--history-col", `${next.history}px`);
+          layout.style.setProperty("--material-col", `${next.material}px`);
+          layout.style.setProperty("--result-col", `${next.result}px`);
+          if (persist) {
+            localStorage.setItem(storageKey, JSON.stringify(next));
+          }
+        }
+
+        function resizePair(start, leftKey, rightKey, delta) {
+          const next = { ...start };
+          const pairTotal = start[leftKey] + start[rightKey];
+          next[leftKey] = Math.min(
+            pairTotal - minWidths[rightKey],
+            Math.max(minWidths[leftKey], start[leftKey] + delta),
+          );
+          next[rightKey] = pairTotal - next[leftKey];
+          return next;
+        }
+
+        function loadSavedWidths() {
+          try {
+            const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+            if (saved && typeof saved === "object") applyWidths(saved, false);
+          } catch {
+            localStorage.removeItem(storageKey);
+          }
+        }
+
+        handles.forEach((handle) => {
+          handle.addEventListener("pointerdown", (event) => {
+            if (!isDesktop()) return;
+            event.preventDefault();
+            const startX = event.clientX;
+            const start = currentWidths();
+            let latest = start;
+            handle.classList.add("active");
+            document.body.classList.add("is-resizing");
+            handle.setPointerCapture?.(event.pointerId);
+
+            const onMove = (moveEvent) => {
+              const delta = moveEvent.clientX - startX;
+              latest = handle.dataset.resize === "history-material"
+                ? resizePair(start, "history", "material", delta)
+                : resizePair(start, "material", "result", delta);
+              applyWidths(latest, false);
+            };
+
+            const onEnd = () => {
+              handle.classList.remove("active");
+              document.body.classList.remove("is-resizing");
+              handle.removeEventListener("pointermove", onMove);
+              handle.removeEventListener("pointerup", onEnd);
+              handle.removeEventListener("pointercancel", onEnd);
+              applyWidths(latest, true);
+            };
+
+            handle.addEventListener("pointermove", onMove);
+            handle.addEventListener("pointerup", onEnd);
+            handle.addEventListener("pointercancel", onEnd);
+          });
+
+          handle.addEventListener("keydown", (event) => {
+            if (!isDesktop() || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+            event.preventDefault();
+            const step = event.shiftKey ? 80 : 24;
+            const delta = event.key === "ArrowRight" ? step : -step;
+            const start = currentWidths();
+            const next = handle.dataset.resize === "history-material"
+              ? resizePair(start, "history", "material", delta)
+              : resizePair(start, "material", "result", delta);
+            applyWidths(next, true);
+          });
+        });
+
+        loadSavedWidths();
+      window.addEventListener("resize", () => {
+          if (isDesktop()) applyWidths(currentWidths(), false);
+        });
+      }
+
+      knowledgeHomeBtn.addEventListener("click", () => {
+        showKnowledgeHome();
+      });
+
+      workbenchBtn.addEventListener("click", () => {
+        showWorkbench();
+      });
+
+      closeKnowledgePreviewBtn.addEventListener("click", closeKnowledgePreview);
+
+      knowledgePreviewLearnBtn.addEventListener("click", () => {
+        const item = knowledgeItems.find((record) => record.id === previewKnowledgeId);
+        if (!item) return;
+        learnKnowledgeItem(item, previewOpenWorkbench);
+      });
+
+      knowledgePreviewLocateBtn.addEventListener("click", () => {
+        const item = knowledgeItems.find((record) => record.id === previewKnowledgeId);
+        if (!item) return;
+        showKnowledgeHome();
+        homeKnowledgeSubjectFilter.value = item.subject || "";
+        homeKnowledgeGradeFilter.value = item.grade || "";
+        resetHomeTreeScope();
+        renderHomeKnowledgeIndex();
+        window.setTimeout(() => {
+          homeGraphContent.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 80);
+      });
+
+      homeKnowledgeSearch.addEventListener("input", () => {
+        resetHomeTreeScope();
+        renderHomeKnowledgeIndex();
+      });
+
+      homeKnowledgeGradeFilter.addEventListener("change", () => {
+        resetHomeTreeScope();
+        renderHomeKnowledgeIndex();
+      });
+
+      homeKnowledgeSubjectFilter.addEventListener("change", () => {
+        resetHomeTreeScope();
+        renderHomeKnowledgeIndex();
+      });
+
+      historyTabBtn.addEventListener("click", () => {
+        setSidePanelMode("history");
+      });
+
+      knowledgeTabBtn.addEventListener("click", () => {
+        setSidePanelMode("knowledge");
+      });
+
+      knowledgeSearch.addEventListener("input", () => {
+        renderKnowledgeIndex();
+      });
+
+      knowledgeGradeFilter.addEventListener("change", () => {
+        renderKnowledgeIndex();
+      });
+
+      knowledgeSubjectFilter.addEventListener("change", () => {
+        renderKnowledgeIndex();
+      });
+
+      knowledgeTreeBtn.addEventListener("click", () => {
+        knowledgeView = "tree";
+        renderKnowledgeIndex();
+      });
+
+      knowledgeGraphBtn.addEventListener("click", () => {
+        knowledgeView = "graph";
+        renderKnowledgeIndex();
+      });
+
+      material.addEventListener("input", () => {
+        charCount.textContent = `${material.value.trim().length} 字`;
+      });
+
+      clearBtn.addEventListener("click", () => {
+        material.value = "";
+        charCount.textContent = "0 字";
+        sourceLabel.textContent = "等待输入";
+        setMessage("", "");
+        result.className = "result empty";
+        result.textContent = "生成后会显示简洁的记忆方法和拓展。";
+      });
+
+      deleteModeBtn.addEventListener("click", () => {
+        setDeleteMode(true);
+      });
+
+      cancelDeleteBtn.addEventListener("click", () => {
+        setDeleteMode(false);
+      });
+
+      confirmDeleteBtn.addEventListener("click", async () => {
+        try {
+          await deleteSelectedHistory();
+        } catch (error) {
+          setMessage("error", error.message);
+          updateDeleteButtons();
+        }
+      });
+
+      reviewReminderBtn.addEventListener("click", async () => {
+        try {
+          await openReviewModal();
+        } catch (error) {
+          setMessage("error", error.message);
+        }
+      });
+
+      refreshReviewBtn.addEventListener("click", async () => {
+        try {
+          await refreshReviewReminders();
+        } catch (error) {
+          reviewDueList.innerHTML = `<div class="hint">${escapeHtml(error.message)}</div>`;
+        }
+      });
+
+      closeReviewModalBtn.addEventListener("click", closeReviewModal);
+      closeReviewModalBottomBtn.addEventListener("click", closeReviewModal);
+
+      reviewModal.addEventListener("click", (event) => {
+        if (event.target === reviewModal) {
+          closeReviewModal();
+        }
+      });
+
+      gradeSettingsBtn.addEventListener("click", () => {
+        openGradeModal();
+      });
+
+      skipGradeBtn.addEventListener("click", () => {
+        saveStudentProfile({ grade: "", gradeLabel: "" });
+        closeGradeModal();
+        loadConfigStatus();
+        if (knowledgeIndexLoaded) {
+          knowledgeGradeFilter.value = "";
+          renderKnowledgeIndex();
+          homeKnowledgeGradeFilter.value = "";
+          renderHomeKnowledgeIndex();
+        }
+      });
+
+      gradeForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        saveStudentProfile({
+          grade: gradeSelect.value,
+          gradeLabel: selectedGradeLabel(),
+        });
+        closeGradeModal();
+        loadConfigStatus();
+        if (knowledgeIndexLoaded) {
+          updateKnowledgeGradeFilter();
+          if (studentProfile.grade) knowledgeGradeFilter.value = studentProfile.grade;
+          renderKnowledgeIndex();
+          renderHomeKnowledgeIndex();
+        }
+      });
+
+      gradeModal.addEventListener("click", (event) => {
+        if (event.target === gradeModal && studentProfile.setupDone) {
+          closeGradeModal();
+        }
+      });
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const text = material.value.trim();
+        if (!text) {
+          setMessage("error", "请先粘贴学习材料。");
+          return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = "生成中...";
+        sourceLabel.textContent = "处理中";
+        result.className = "result empty";
+        result.textContent = "请稍等。";
+        startProgress();
+
+        try {
+          const res = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ material: text, options: requestOptions() }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "生成失败");
+
+          const sourceText = data.source === "deepseek"
+            ? "API"
+            : "本地规则";
+          sourceLabel.textContent = data.material_type
+            ? `${data.subject || "综合"} / ${data.material_type} / ${sourceText}`
+            : sourceText;
+          setMessage(data.warning ? "notice" : "", data.warning || "");
+          result.className = "result";
+          result.innerHTML = renderMarkdown(data.content);
+          result.scrollTop = 0;
+          loadHistory();
+        } catch (error) {
+          sourceLabel.textContent = "生成失败";
+          setMessage("error", error.message);
+          result.className = "result empty";
+          result.textContent = "请检查配置、网络或输入内容后重试。";
+        } finally {
+          stopProgress();
+          submitBtn.disabled = false;
+          submitBtn.textContent = "生成记忆方法";
+        }
+      });
+
+      updateGradeUi();
+      if (!studentProfile.setupDone) {
+        openGradeModal();
+      }
+      initResizableLayout();
+      loadConfigStatus();
+      loadHistory();
+      showKnowledgeHome();
+    </script>
+  </body>
+</html>

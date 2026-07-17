@@ -1,0 +1,9 @@
+{
+  "provider": "deepseek",
+  "api_key": "把你的 DeepSeek API Key 写在这里",
+  "base_url": "https://api.deepseek.com/chat/completions",
+  "model": "deepseek-chat",
+  "agent_mode": "pipeline",
+  "temperature": 0.35,
+  "max_tokens": 2200
+}

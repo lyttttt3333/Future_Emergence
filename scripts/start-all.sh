@@ -23,6 +23,7 @@ require_file "$ROOT_DIR/web/node_modules"
 require_file "$ROOT_DIR/mini-program/node_modules"
 require_file "$ROOT_DIR/knowledge-graph/node_modules"
 require_file "$ROOT_DIR/agent-workflow/node_modules"
+require_file "$ROOT_DIR/memory-system/app.py"
 require_file "$ROOT_DIR/web/.venv/bin/python"
 require_file "$ROOT_DIR/mini-program/.venv/bin/python"
 
@@ -42,7 +43,10 @@ start_session kidvibe-static "$ROOT_DIR" \
   "python3 -m http.server 4000 --bind 0.0.0.0"
 
 start_session kidvibe-home "$ROOT_DIR/home" \
-  "NEXT_PUBLIC_WEB_PLATFORM_URL=http://$PUBLIC_HOST:3500 NEXT_PUBLIC_MINI_PROGRAM_PLATFORM_URL=http://$PUBLIC_HOST:3100 NEXT_PUBLIC_KNOWLEDGE_GRAPH_URL=http://$PUBLIC_HOST:3300 NEXT_PUBLIC_AGENT_WORKFLOW_URL=http://$PUBLIC_HOST:3600 NEXT_PUBLIC_MARIO_DEMO_URL=http://$PUBLIC_HOST:3900 NEXT_PUBLIC_SKI_ADVENTURE_ASSETS_URL=http://$PUBLIC_HOST:4000/Ski_Adventure_Assets/ NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL=http://$PUBLIC_HOST:4000/Ski_Adventure_Demo/ NEXT_PUBLIC_FPS_ROOM_SHOOTER_URL=http://$PUBLIC_HOST:4000/FPS_Room_Shooter_Demo/ npm run dev -- --host 0.0.0.0 --port 3400"
+  "NEXT_PUBLIC_WEB_PLATFORM_URL=http://$PUBLIC_HOST:3500 NEXT_PUBLIC_MINI_PROGRAM_PLATFORM_URL=http://$PUBLIC_HOST:3100 NEXT_PUBLIC_KNOWLEDGE_GRAPH_URL=http://$PUBLIC_HOST:3300 NEXT_PUBLIC_AGENT_WORKFLOW_URL=http://$PUBLIC_HOST:3600 NEXT_PUBLIC_MEMORY_SYSTEM_URL=http://$PUBLIC_HOST:8765 NEXT_PUBLIC_MARIO_DEMO_URL=http://$PUBLIC_HOST:3900 NEXT_PUBLIC_SKI_ADVENTURE_ASSETS_URL=http://$PUBLIC_HOST:4000/Ski_Adventure_Assets/ NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL=http://$PUBLIC_HOST:4000/Ski_Adventure_Demo/ NEXT_PUBLIC_FPS_ROOM_SHOOTER_URL=http://$PUBLIC_HOST:4000/FPS_Room_Shooter_Demo/ npm run dev -- --host 0.0.0.0 --port 3400"
+
+start_session kidvibe-memory-system "$ROOT_DIR/memory-system" \
+  "MEMORY_SYSTEM_HOST=0.0.0.0 python3 app.py 8765"
 
 start_session kidvibe-web-backend "$ROOT_DIR/web" \
   "FRONTEND_ORIGIN=http://$PUBLIC_HOST:3500 ./.venv/bin/python -m uvicorn backend.app:app --host 0.0.0.0 --port 8000"
@@ -71,6 +75,7 @@ cat <<EOF
   小程序制作平台:          http://$PUBLIC_HOST:3100
   知识图谱:               http://$PUBLIC_HOST:3300
   Agent Workflow:        http://$PUBLIC_HOST:3600
+  个人知识库/记忆教练:      http://$PUBLIC_HOST:8765
   滑雪素材:               http://$PUBLIC_HOST:4000/Ski_Adventure_Assets/
   滑雪 Demo:             http://$PUBLIC_HOST:4000/Ski_Adventure_Demo/
   FPS Demo:              http://$PUBLIC_HOST:4000/FPS_Room_Shooter_Demo/

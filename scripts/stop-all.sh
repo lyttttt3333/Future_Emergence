@@ -10,6 +10,7 @@ sessions=(
   kidvibe-mini-frontend
   kidvibe-knowledge
   kidvibe-agent-workflow
+  kidvibe-memory-system
 )
 
 for session in "${sessions[@]}"; do

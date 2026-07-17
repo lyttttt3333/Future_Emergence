@@ -8,6 +8,7 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 - `mini-program`：小程序 Vibe Studio，微信小程序原型工作台
 - `knowledge-graph`：知识图谱演示工作台
 - `agent-workflow`：Agent Workflow 知识案例 / 知识卡片展示
+- `memory-system`：个人知识库 / 联想记忆教练
 - `Mario_Game_Demo`：KIDVIBE 原本的经典马里奥游戏网页
 - `Ski_Adventure_Assets`：原创滑雪主题透明 SVG 素材包
 - `Ski_Adventure_Demo`：使用原创素材搭建的滑雪逃脱 Demo
@@ -22,6 +23,7 @@ KIDVIBE 的统一入口页。它把仓库中的平台与作品收拢到一个 Ho
 - 小程序制作平台运行在 `3100`，并连接它自己的 Agent 后端
 - 知识图谱运行在 `3300`
 - Agent Workflow 运行在 `3600`
+- 个人知识库 / 联想记忆教练运行在 `8765`
 - 原始马里奥 Demo 是静态网页，可以用任意静态服务器运行在 `3900`
 - 滑雪素材包、滑雪 Demo 和 FPS Demo 可以从 KIDVIBE 根目录启动静态服务，运行在 `4000`
 
@@ -66,6 +68,7 @@ NEXT_PUBLIC_WEB_PLATFORM_URL=http://localhost:3500
 NEXT_PUBLIC_MINI_PROGRAM_PLATFORM_URL=http://localhost:3100
 NEXT_PUBLIC_KNOWLEDGE_GRAPH_URL=http://localhost:3300
 NEXT_PUBLIC_AGENT_WORKFLOW_URL=http://localhost:3600
+NEXT_PUBLIC_MEMORY_SYSTEM_URL=http://localhost:8765
 NEXT_PUBLIC_MARIO_DEMO_URL=http://localhost:3900
 NEXT_PUBLIC_SKI_ADVENTURE_ASSETS_URL=http://localhost:4000/Ski_Adventure_Assets/
 NEXT_PUBLIC_SKI_ADVENTURE_DEMO_URL=http://localhost:4000/Ski_Adventure_Demo/
