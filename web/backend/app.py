@@ -9,9 +9,12 @@ import re
 import time
 import uuid
 import asyncio
+import io
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -22,6 +25,7 @@ from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
+    Response,
     StreamingResponse,
 )
 
@@ -73,12 +77,32 @@ INLINE_MATERIAL_TYPES = frozenset(
 )
 logger = logging.getLogger(__name__)
 
+
+def cors_origins() -> list[str]:
+    configured = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+    origins = [
+        origin.strip().rstrip("/")
+        for origin in configured.split(",")
+        if origin.strip()
+    ]
+    origins.extend(
+        [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3500",
+            "http://127.0.0.1:3500",
+        ],
+    )
+    return sorted(set(origins))
+
+
 app = FastAPI(title="小搭 Agent Bridge", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")],
+    allow_origins=cors_origins(),
+    allow_origin_regex=r"https://[a-z0-9-]+\.trycloudflare\.com",
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE", "PATCH"],
     allow_headers=["*"],
 )
 
@@ -96,6 +120,7 @@ class GenerateStepRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4_000)
     plan: CreationPlan
     step: PlanStep
+    step_prompt: str = Field(default="", max_length=2_000)
     attachments: list[dict[str, Any]] = Field(default_factory=list)
     client_started_at_ms: float | None = None
 
@@ -116,7 +141,11 @@ def safe_filename(filename: str | None) -> str:
     return name[:100] or "material"
 
 
-async def save_file(file: UploadFile, project_id: str) -> dict[str, Any]:
+async def save_file(
+    file: UploadFile,
+    project_id: str,
+    relative_path: str | None = None,
+) -> dict[str, Any]:
     original_name = safe_filename(file.filename)
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
@@ -126,7 +155,22 @@ async def save_file(file: UploadFile, project_id: str) -> dict[str, Any]:
         original_name=original_name,
         data=data,
         content_type=file.content_type or "application/octet-stream",
+        relative_path=relative_path,
     )
+
+
+async def save_files_with_relative_paths(
+    files: list[UploadFile],
+    project_id: str,
+    relative_paths: list[str] | None = None,
+) -> int:
+    uploaded_count = 0
+    available = max(0, MAX_PROJECT_MATERIALS - len(read_project_materials(project_id)))
+    for index, file in enumerate(files[:available]):
+        relative_path = relative_paths[index] if relative_paths and index < len(relative_paths) else None
+        await save_file(file, project_id, relative_path)
+        uploaded_count += 1
+    return uploaded_count
 
 
 def parse_history(raw: str) -> list[HistoryMessage]:
@@ -179,7 +223,7 @@ async def wait_for_project_worker(
                 project_id,
                 activity_id,
                 "wait_background",
-                "正在等待上一节点的 Agent 后台收尾",
+                "正在等上一位小搭助手收尾",
             )
             announced = True
         if time.monotonic() >= deadline:
@@ -216,6 +260,100 @@ def version_material_urls(content: str, project_id: str, version_id: str) -> str
     current_prefix = f"/api/projects/{project_id}/materials/"
     version_prefix = f"/api/projects/{project_id}/versions/{version_id}/materials/"
     return content.replace(current_prefix, version_prefix)
+
+
+def child_friendly_download_name(title: str | None, project_id: str) -> str:
+    raw = (title or "").strip() or "我的网页小游戏"
+    cleaned = re.sub(r"[^\w\-\u4e00-\u9fff ]+", "", raw).strip()
+    cleaned = re.sub(r"\s+", "-", cleaned)[:36].strip("-_") or "我的网页小游戏"
+    return f"{cleaned}-{project_id[-6:]}"
+
+
+def offline_project_content(content: str, project_id: str) -> str:
+    """Make downloaded files use local material paths instead of API paths."""
+    return (
+        content
+        .replace(f"/api/projects/{project_id}/materials/", "materials/")
+        .replace(f"api/projects/{project_id}/materials/", "materials/")
+    )
+
+
+def project_readme(title: str, has_materials: bool) -> str:
+    material_note = (
+        "素材图片已经放在 materials 文件夹里，请和三个代码文件放在一起，不要单独移动。\n"
+        if has_materials
+        else "这个作品暂时没有额外素材文件。\n"
+    )
+    return f"""# {title}
+
+这是从小搭 Studio 下载的网页作品包。
+
+## 最简单的打开方式
+
+1. 解压这个 zip 文件。
+2. 先双击 `index.html`，一般就可以直接玩。
+3. 如果浏览器限制本地文件，就用下面的启动脚本或 Terminal 命令。
+
+## 一键启动脚本
+
+Windows 可以双击：
+
+```text
+启动这个作品.bat
+```
+
+Mac 可以在 Terminal 里进入作品文件夹后运行：
+
+```bash
+zsh 启动这个作品.command
+```
+
+## 用 Terminal 启动
+
+如果双击打不开，或者你想把作品分享给同一个 Wi-Fi 下的朋友，可以在解压后的文件夹里打开 Terminal / PowerShell。
+
+Windows 运行：
+
+```bat
+python -m http.server 8000
+```
+
+Mac 运行：
+
+```bash
+python3 -m http.server 8000
+```
+
+然后在浏览器打开：
+
+```text
+http://localhost:8000
+```
+
+{material_note}
+祝你玩得开心，也可以继续拿回小搭 Studio 修改下一版。
+"""
+
+
+def mac_start_script() -> str:
+    return """#!/bin/zsh
+cd "$(dirname "$0")"
+echo "小搭正在启动你的网页作品……"
+echo "如果浏览器没有自动打开，请访问 http://localhost:8000"
+(sleep 1; open http://localhost:8000) >/dev/null 2>&1 &
+python3 -m http.server 8000
+"""
+
+
+def windows_start_script() -> str:
+    return """@echo off
+cd /d "%~dp0"
+echo 小搭正在启动你的网页作品……
+echo 如果浏览器没有自动打开，请访问 http://localhost:8000
+start "" http://localhost:8000
+python -m http.server 8000
+pause
+"""
 
 
 @app.get("/api/health")
@@ -288,6 +426,65 @@ async def project_files(project_id: str) -> dict[str, Any]:
     }
 
 
+@app.get("/api/projects/{project_id}/download")
+async def download_project(project_id: str, title: str = "") -> Response:
+    try:
+        safe_id = validate_project_id(project_id)
+        files = read_project(safe_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    missing = [
+        filename
+        for filename in ("index.html", "style.css", "script.js")
+        if filename not in files
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"还缺少 {'、'.join(missing)}，完成预览节点后再下载作品包",
+        )
+
+    package_name = child_friendly_download_name(title, safe_id)
+    materials = read_project_materials(safe_id)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for filename in ("index.html", "style.css", "script.js"):
+            archive.writestr(
+                filename,
+                offline_project_content(files[filename], safe_id),
+            )
+        for material in materials:
+            stored_name = str(material.get("stored_name") or "")
+            if not stored_name:
+                continue
+            try:
+                source = project_material_path(safe_id, stored_name)
+            except FileNotFoundError:
+                continue
+            archive.write(source, f"materials/{stored_name}")
+        archive.writestr(
+            "README-怎么玩这个作品.md",
+            project_readme(package_name, bool(materials)),
+        )
+        archive.writestr("启动这个作品.command", mac_start_script())
+        archive.writestr("启动这个作品.bat", windows_start_script())
+    payload = buffer.getvalue()
+    encoded_name = quote(f"{package_name}.zip")
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                "attachment; filename=\"kid-vibe-project.zip\"; "
+                f"filename*=UTF-8''{encoded_name}"
+            ),
+            "Content-Length": str(len(payload)),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @app.get("/api/projects/{project_id}/materials")
 async def project_materials(project_id: str) -> dict[str, Any]:
     try:
@@ -302,13 +499,12 @@ async def project_materials(project_id: str) -> dict[str, Any]:
 async def upload_project_materials(
     project_id: str,
     files: list[UploadFile] = File(default=[]),
+    relative_paths: list[str] = Form(default=[]),
 ) -> dict[str, Any]:
     try:
         safe_id = validate_project_id(project_id)
         existing = read_project_materials(safe_id)
-        available = max(0, MAX_PROJECT_MATERIALS - len(existing))
-        for file in files[:available]:
-            await save_file(file, safe_id)
+        await save_files_with_relative_paths(files, safe_id, relative_paths)
         materials = read_project_materials(safe_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -321,7 +517,7 @@ async def upload_project_materials(
     }
 
 
-@app.get("/api/projects/{project_id}/materials/{stored_name}")
+@app.get("/api/projects/{project_id}/materials/{stored_name:path}")
 async def project_material(project_id: str, stored_name: str) -> FileResponse:
     try:
         safe_id = validate_project_id(project_id)
@@ -410,7 +606,7 @@ async def preview_project_version(
     )
 
 
-@app.get("/api/projects/{project_id}/versions/{version_id}/materials/{stored_name}")
+@app.get("/api/projects/{project_id}/versions/{version_id}/materials/{stored_name:path}")
 async def project_version_material(
     project_id: str,
     version_id: str,
@@ -471,11 +667,11 @@ async def finalize_workflow(payload: FinalizeVersionRequest) -> dict[str, Any]:
     activity_id = ""
     try:
         safe_id = validate_project_id(payload.project_id)
-        activity_id = begin_activity(safe_id, "finalize", "preview", "归档正式版本")
+        activity_id = begin_activity(safe_id, "finalize", "preview", "准备作品链接")
         await wait_for_project_worker(safe_id, activity_id)
-        append_activity_event(safe_id, activity_id, "validate_site", "正在检查三个网站文件")
-        append_activity_event(safe_id, activity_id, "hash_site", "正在计算当前版本文件指纹")
-        append_activity_event(safe_id, activity_id, "archive_version", "正在原子归档当前版本")
+        append_activity_event(safe_id, activity_id, "validate_site", "正在检查三个文件能不能合在一起")
+        append_activity_event(safe_id, activity_id, "hash_site", "正在记录这次作品版本")
+        append_activity_event(safe_id, activity_id, "archive_version", "正在保存一个正式版本")
         manifest, created = finalize_current_version(
             safe_id,
             payload.message,
@@ -487,7 +683,7 @@ async def finalize_workflow(payload: FinalizeVersionRequest) -> dict[str, Any]:
                 safe_id,
                 activity_id,
                 "finalize_error",
-                "版本归档失败",
+                "作品版本保存失败",
                 str(exc),
                 state="error",
             )
@@ -496,7 +692,7 @@ async def finalize_workflow(payload: FinalizeVersionRequest) -> dict[str, Any]:
         safe_id,
         activity_id,
         "version_ready",
-        f"{manifest['version_id']} 已归档，可以打开",
+        "作品版本保存好了，可以打开",
         state="completed",
     )
     return {
@@ -554,6 +750,7 @@ async def workflow_plan(
     mode: str = Form("create"),
     client_started_at_ms: float | None = Form(None),
     files: list[UploadFile] = File(default=[]),
+    relative_paths: list[str] = Form(default=[]),
 ) -> dict[str, Any]:
     received_at_ms = now_ms()
     started_at_ms, start_source = valid_start_ms(client_started_at_ms, received_at_ms)
@@ -572,15 +769,16 @@ async def workflow_plan(
         safe_project_id,
         activity_id,
         "validate_request",
-        "正在校验项目和 Prompt",
+        "正在看你的想法",
     )
 
     uploaded_count = 0
     try:
-        available = max(0, MAX_PROJECT_MATERIALS - len(read_project_materials(safe_project_id)))
-        for file in files[:available]:
-            await save_file(file, safe_project_id)
-            uploaded_count += 1
+        uploaded_count = await save_files_with_relative_paths(
+            files,
+            safe_project_id,
+            relative_paths,
+        )
         attachments = read_project_materials(safe_project_id)
         if uploaded_count:
             append_activity_event(
@@ -611,15 +809,14 @@ async def workflow_plan(
             safe_project_id,
             activity_id,
             "revision_lock",
-            "正在确认当前正式版本",
+            "正在确认从哪个版本开始改",
         )
         revision = begin_revision(safe_project_id, message)
         append_activity_event(
             safe_project_id,
             activity_id,
             "draft_ready",
-            f"已建立 {revision['draft_version']} 修改草稿",
-            f"基于 {revision['base_version']}",
+            "修改草稿准备好了",
         )
 
     step_name = "review" if mode == "revise" else "plan"
@@ -688,19 +885,19 @@ async def workflow_plan(
         safe_project_id,
         activity_id,
         "plan_landed",
-        "修改问卷已落盘" if mode == "revise" else "创作计划已落盘",
+        "修改路线已经写好" if mode == "revise" else "创作路线已经写好",
     )
     append_activity_event(
         safe_project_id,
         activity_id,
         "plan_validated",
-        "已校验四个固定节点",
+        "四个步骤已经排好了",
     )
     append_activity_event(
         safe_project_id,
         activity_id,
         "response_ready",
-        "规划结果已返回页面",
+        "页面已经收到结果",
         state="completed",
     )
     return {
@@ -798,7 +995,7 @@ async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
         safe_project_id,
         activity_id,
         "validate_dependencies",
-        "正在检查前置文件和节点依赖",
+        "正在确认前面的文件都准备好",
     )
 
     if payload.step.output == "preview":
@@ -828,12 +1025,13 @@ async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
             payload.step,
             existing_files,
             activity_id,
+            payload.step_prompt.strip(),
         )
         append_activity_event(
             safe_project_id,
             activity_id,
             "validate_output",
-            f"正在读取并检查 {payload.step.output}",
+            f"正在检查 {payload.step.output}",
         )
         landed_at_ms = target_path.stat().st_mtime_ns / 1_000_000
         written = write_project_file(
@@ -864,7 +1062,7 @@ async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
             safe_project_id,
             activity_id,
             "step_error",
-            f"{payload.step.output} 执行失败",
+            f"{payload.step.output} 这一步遇到问题",
             str(exc),
             state="error",
         )
@@ -896,13 +1094,13 @@ async def workflow_step(payload: GenerateStepRequest) -> dict[str, Any]:
         safe_project_id,
         activity_id,
         "source_ready",
-        f"{payload.step.output} 已通过基础检查",
+        f"{payload.step.output} 已经检查好",
     )
     append_activity_event(
         safe_project_id,
         activity_id,
         "response_ready",
-        "文件已返回页面，Agent 将在后台完成收尾",
+        "页面已经收到文件，小搭还会收尾",
         state="landed" if generated.runtime_metrics.get("early_return") else "completed",
     )
     return {
@@ -923,6 +1121,7 @@ async def chat(
     history: str = Form("[]"),
     project_id: str = Form(...),
     files: list[UploadFile] = File(default=[]),
+    relative_paths: list[str] = Form(default=[]),
 ) -> StreamingResponse:
     parsed_history = parse_history(history)
     try:
@@ -932,9 +1131,7 @@ async def chat(
     attachments: list[dict[str, Any]] = []
     upload_error: str | None = None
     try:
-        available = max(0, MAX_PROJECT_MATERIALS - len(read_project_materials(safe_project_id)))
-        for file in files[:available]:
-            await save_file(file, safe_project_id)
+        await save_files_with_relative_paths(files, safe_project_id, relative_paths)
         attachments = read_project_materials(safe_project_id)
     except (ValueError, OSError) as exc:
         upload_error = str(exc)

@@ -231,7 +231,7 @@ async def _run_claude_job(
             project_id,
             activity_id,
             "queued",
-            "任务已进入 Claude 队列",
+            "任务已经排队，马上开始",
         )
     timeout = max(30, int(os.getenv("CLAUDE_TIMEOUT_SECONDS", "300")))
     deadline = time.monotonic() + timeout
@@ -280,8 +280,7 @@ async def _run_claude_job(
                             project_id,
                             activity_id,
                             "file_change_detected",
-                            f"检测到 {target_file} 已写入",
-                            f"{target_stat.st_size} bytes",
+                            f"发现已经写好 {target_file}",
                         )
                 elif time.monotonic() - stable_since >= 0.5:
                     if activity_id:
@@ -289,7 +288,7 @@ async def _run_claude_job(
                             project_id,
                             activity_id,
                             "file_landed",
-                            f"{target_file} 已稳定落盘",
+                            f"{target_file} 已经稳定保存",
                             state="landed",
                         )
                     return {
@@ -339,30 +338,35 @@ def _aggregate_runtime_metrics(
     }
 
 
-def _attachment_hint(attachments: list[dict[str, Any]]) -> str:
+def _material_reference_block(attachments: list[dict[str, Any]]) -> str:
     if not attachments:
-        return ""
-    names = "、".join(item["original_name"] for item in attachments)
-    image_guidance = (
-        "文本和图片材料都可以按需读取；结合实际内容和 Prompt 使用。"
-        if configured_provider().startswith("Kimi")
-        else "文本材料可以读取；图片材料直接通过 web_path 作为网页资源使用。"
-    )
-    return (
-        f"\n孩子同时附上了这些材料：{names}。"
-        f"材料已经放在当前项目的 materials 目录中；{image_guidance}"
-    )
+        return "本次没有上传素材。"
+
+    lines = [
+        "素材引用清单（只能使用清单里的 web_path 作为网页相对路径，不要编造路径）：",
+    ]
+    for index, item in enumerate(attachments[:80], start=1):
+        content_type = str(item.get("content_type") or "application/octet-stream")
+        relative_path = str(item.get("relative_path") or item.get("original_name") or "")
+        web_path = str(item.get("web_path") or "")
+        project_path = str(item.get("project_path") or "")
+        lines.append(
+            f"{index}. {relative_path} | type={content_type} | web_path={web_path} | project_path={project_path}",
+        )
+    if len(attachments) > 80:
+        lines.append(f"... 另外还有 {len(attachments) - 80} 个素材，优先使用上面列出的核心素材。")
+    return "\n".join(lines)
 
 
 def _plan_material_instruction() -> str:
     if configured_provider().startswith("Kimi"):
-        return "如果 attachments 非空，按需读取 project_path 指向的文本或图片素材，并结合实际内容与 Prompt 判断用途。"
-    return "如果 attachments 非空，文本素材可读取 project_path；图片素材不要用 Read 打开，规划时根据文件名与 Prompt 判断用途。"
+        return "如果 attachments 非空，按需读取 project_path 指向的文本或图片素材，并结合实际内容与 Prompt 判断用途；规划中要写清哪些素材类别会被使用。"
+    return "如果 attachments 非空，文本素材可读取 project_path；图片素材不要用 Read 打开，规划时根据文件名、relative_path 与 Prompt 判断用途，并写清哪些素材类别会被使用。"
 
 
 def _file_material_instruction() -> str:
     if configured_provider().startswith("Kimi"):
-        return "如果 attachments 非空，按需读取 project_path 指向的文本或图片素材；网页中使用其 web_path。Prompt 点名素材时必须采用，不要改写或清空 materials 目录。"
+        return "如果 attachments 非空，按需读取 project_path 指向的文本或图片素材；网页中必须使用其 web_path。Prompt 点名素材时必须采用，不要改写或清空 materials 目录。"
     return "如果 attachments 非空，文本素材可按需读取 project_path；图片素材不要用 Read 打开，直接在网页中使用其 web_path。Prompt 提到素材时必须优先采用，不要改写或清空 materials 目录。"
 
 
@@ -525,6 +529,7 @@ async def create_plan(
             "allowed_write_files": [result_relative],
             "instructions": [
                 "读取 request_file。修改模式下先读取现有 index.html、style.css、script.js。",
+                _material_reference_block(attachments),
                 _plan_material_instruction(),
                 "复制 template_file 的字段和四个固定 output，不得增删步骤。",
                 "填写简短中文 title、detail 和 summary。",
@@ -606,6 +611,7 @@ async def generate_file(
     step: PlanStep,
     existing_files: dict[str, str],
     activity_id: str = "",
+    step_prompt: str = "",
 ) -> GeneratedFile:
     """Let Claude Code edit one target file and report through a small result form."""
     if step.output == "preview":
@@ -624,6 +630,29 @@ async def generate_file(
         "style.css": "只写完整 CSS；根据现有 HTML 选择器设计画面，不修改 HTML 或 JavaScript。",
         "script.js": "只写完整原生 JavaScript；根据现有 HTML/CSS 实现互动，不修改其他文件。",
     }[filename]
+    clean_step_prompt = step_prompt.strip()[:2_000]
+    instructions = [
+        "读取当前目录中已经存在的网站文件，理解后再动手。",
+        _material_reference_block(attachments),
+        _file_material_instruction(),
+        "使用图片素材时，代码里必须出现素材清单中的准确 web_path，例如 materials/...；不要使用绝对路径、file://、/Users/...、外部网址或不存在的文件名。",
+        "如果 Prompt 要求使用素材，最终作品至少要在画面里使用 3 个不同图片素材，并在页面某处显示“素材路径引用”小清单，列出实际用到的相对路径。",
+        f"只创建或修改 {filename}；与本步无关的已有内容必须保留。",
+        target_rule,
+        "只使用原生 HTML、CSS、JavaScript，不使用外部网址、CDN、网络请求或第三方资源。",
+        "index.html 必须引用相对路径 style.css 和 script.js。",
+        "先完成读取和分析，再一次性把最终完整代码写入 target_file。",
+        "写入 target_file 后不得再次调用工具，只用一句中文说明完成状态。",
+    ]
+    if clean_step_prompt:
+        instructions.insert(
+            6,
+            (
+                "用户给这个节点的补充细节提示如下。必须优先满足它；"
+                "如果它和 step.detail 有轻微差异，以这段补充提示为准；仍然只改 target_file："
+                f"\n{clean_step_prompt}"
+            ),
+        )
     job, result = create_job(
         project_id,
         "update_file" if filename in existing_files else "create_file",
@@ -632,19 +661,11 @@ async def generate_file(
             "request": message,
             "plan": plan.model_dump(),
             "step": step.model_dump(),
+            "step_prompt": clean_step_prompt,
             "attachments": attachments,
             "target_file": filename,
             "allowed_write_files": [filename],
-            "instructions": [
-                "读取当前目录中已经存在的网站文件，理解后再动手。",
-                _file_material_instruction(),
-                f"只创建或修改 {filename}；与本步无关的已有内容必须保留。",
-                target_rule,
-                "只使用原生 HTML、CSS、JavaScript，不使用外部网址、CDN、网络请求或第三方资源。",
-                "index.html 必须引用相对路径 style.css 和 script.js。",
-                "先完成读取和分析，再一次性把最终完整代码写入 target_file。",
-                "写入 target_file 后不得再次调用工具，只用一句中文说明完成状态。",
-            ],
+            "instructions": instructions,
         },
         None,
     )

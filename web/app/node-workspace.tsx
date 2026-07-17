@@ -6,12 +6,14 @@ const API_URL =
   process.env.NEXT_PUBLIC_AGENT_API_URL ?? "http://127.0.0.1:8000";
 
 const SITE_FILES = ["index.html", "style.css", "script.js"] as const;
+const MAX_MATERIALS = 64;
 type SiteFilename = (typeof SITE_FILES)[number];
 type StepOutput = SiteFilename | "preview";
 type AgentHealth = "checking" | "ready" | "needs-key" | "offline";
 type StepState = "locked" | "ready" | "running" | "done" | "error" | "skipped";
 type PanelMode = "brief" | "step" | "file" | "preview";
 type WorkflowMode = "create" | "revise";
+type AppMode = "builder" | "chat";
 
 type PlanStep = {
   title: string;
@@ -20,9 +22,11 @@ type PlanStep = {
   needs_change: boolean;
 };
 type Plan = { summary: string; steps: PlanStep[] };
-type DraftAttachment = { id: string; file: File };
+type BrowserFile = File & { webkitRelativePath?: string };
+type DraftAttachment = { id: string; file: File; relativePath: string };
 type StoredAttachment = {
   original_name: string;
+  relative_path?: string;
   stored_name: string;
   size: number;
   content_type: string;
@@ -75,30 +79,206 @@ type ProjectManifest = {
   preview_ready: boolean;
 };
 
+type WorkspaceSession = {
+  project_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  first_prompt_named: boolean;
+  renamed: boolean;
+};
+
+type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  status?: string;
+  attachments?: string[];
+  previewLink?: string;
+  downloadLink?: string;
+};
+
+const SESSIONS_STORAGE_KEY = "kid-vibe-web-sessions-v1";
+const chatStorageKey = (projectId: string) => `kid-vibe-web-chat-${projectId}`;
+
 function formatStageDuration(milliseconds: number) {
   if (milliseconds < 1000) return `${Math.max(0, Math.round(milliseconds))} ms`;
   return `${(milliseconds / 1000).toFixed(milliseconds < 10_000 ? 1 : 0)} s`;
 }
 
+function visibleActivityFile(value: string) {
+  const match = value.match(/\b(index\.html|style\.css|script\.js)\b/i);
+  return (match?.[1] ?? "") as SiteFilename | "";
+}
+
+function looksLikeInternalActivityText(value: string) {
+  return /(\.kid-vibe|\.claude|runtime|\/Users\/|file:\/\/|settings\.local\.json|request\.json|plan\.json|review\.json|result(?:\.template)?\.json|\.log\b|[a-f0-9]{24,})/i.test(value)
+    || /\.json\b/i.test(value);
+}
+
+function cleanActivityDetail(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed || looksLikeInternalActivityText(trimmed)) return "";
+  const file = visibleActivityFile(trimmed);
+  if (file) return file;
+  if (trimmed.length > 72) return "";
+  return trimmed
+    .replace(/Claude Code/g, "小搭助手")
+    .replace(/Agent/g, "小搭助手")
+    .replace(/Prompt/g, "想法")
+    .replace(/模型/g, "小搭助手");
+}
+
+function cleanActivityLabel(value: string, fallback: string) {
+  const trimmed = value.trim();
+  if (!trimmed || looksLikeInternalActivityText(trimmed)) return fallback;
+  const file = visibleActivityFile(trimmed);
+  if (file) return `${fallback} ${file}`;
+  return trimmed
+    .replace(/Claude Code/g, "小搭助手")
+    .replace(/Agent/g, "小搭助手")
+    .replace(/Prompt/g, "想法")
+    .replace(/模型/g, "小搭助手")
+    .replace(/落盘/g, "保存");
+}
+
+function friendlyActivityTitle(activity: Activity) {
+  const file = visibleActivityFile(activity.step);
+  if (activity.kind === "plan") return "小搭正在拆解创作路线";
+  if (activity.kind === "review") return "小搭正在看这次要改哪里";
+  if (activity.kind === "finalize") return "小搭正在准备作品链接";
+  if (activity.kind === "file_step") {
+    return file ? `小搭正在完成 ${file}` : "小搭正在完成这个节点";
+  }
+  return cleanActivityLabel(activity.label, "小搭正在继续工作");
+}
+
+function friendlyActivityStatus(status: Activity["status"]) {
+  if (status === "completed") return "这一步完成了";
+  if (status === "error") return "这一步遇到问题";
+  if (status === "landed") return "文件已经能看了，小搭还在收尾";
+  return "正在做这一步";
+}
+
+function friendlyActivityEvent(event: ActivityEvent) {
+  const file = visibleActivityFile(`${event.label} ${event.detail}`);
+  const detail = cleanActivityDetail(event.detail);
+  const withFile = (prefix: string, fallback: string) => ({
+    label: file ? `${prefix} ${file}` : fallback,
+    detail: "",
+  });
+  const simple = (label: string, nextDetail = "") => ({
+    label,
+    detail: nextDetail,
+  });
+  const mapped = (() => {
+    switch (event.code) {
+      case "request_received":
+        return simple("小搭收到任务了");
+      case "validate_request":
+        return simple("正在看你的想法");
+      case "attachments_ready":
+        return simple(cleanActivityLabel(event.label, "素材已经放进暂存区"));
+      case "attachment_error":
+        return simple("素材处理遇到问题", detail);
+      case "revision_lock":
+        return simple("正在确认从哪个版本开始改");
+      case "draft_ready":
+        return simple("修改草稿准备好了");
+      case "validate_dependencies":
+        return simple("正在确认前面的文件都准备好");
+      case "queued":
+        return simple("任务已经排队，马上开始");
+      case "wait_background":
+        return simple("正在等上一位小搭助手收尾");
+      case "agent_ready":
+        return simple("小搭助手开始工作");
+      case "worker_started":
+        return simple("小搭助手开始动手");
+      case "model_thinking":
+        return simple("正在思考下一步怎么做");
+      case "model_response":
+        return simple("正在整理结果");
+      case "tool_read":
+        return withFile("正在读取", "正在看需要的资料");
+      case "tool_write":
+        return withFile("正在写入", "正在保存这一步结果");
+      case "tool_edit":
+        return withFile("正在修改", "正在调整作品内容");
+      case "tool_glob":
+        return simple("正在找项目里的文件");
+      case "tool_grep":
+        return simple("正在找相关代码");
+      case "tool_bash":
+        return simple("正在做本地检查");
+      case "file_change_detected":
+        return withFile("发现已经写好", "发现文件已经写好");
+      case "file_landed":
+        return withFile("已经稳定保存", "文件已经稳定保存");
+      case "scope_check":
+        return simple("正在确认没有改错地方");
+      case "agent_complete":
+        return simple("小搭助手已经收尾完成");
+      case "agent_error":
+        return simple("小搭助手遇到问题", detail);
+      case "validate_output":
+        return withFile("正在检查", "正在检查这一步结果");
+      case "source_ready":
+        return withFile("已经检查好", "文件已经检查好");
+      case "plan_landed":
+        return simple("创作路线已经写好");
+      case "plan_validated":
+        return simple("步骤已经排好了");
+      case "response_ready":
+        return simple("页面已经收到结果");
+      case "validate_site":
+        return simple("正在检查三个文件能不能合在一起");
+      case "hash_site":
+        return simple("正在记录这次作品版本");
+      case "archive_version":
+        return simple("正在保存一个正式版本");
+      case "version_ready":
+        return simple("作品版本保存好了");
+      case "plan_error":
+      case "step_error":
+      case "finalize_error":
+        return simple("这一步遇到问题", detail);
+      default:
+        return simple(
+          cleanActivityLabel(event.label, event.state === "error" ? "这一步遇到问题" : "正在继续处理"),
+          detail,
+        );
+    }
+  })();
+  return {
+    ...event,
+    label: mapped.label,
+    detail: mapped.detail,
+  };
+}
+
 function ActivityTimeline({ activity }: { activity: Activity | null }) {
   if (!activity || activity.events.length === 0) return null;
   const terminal = activity.status === "completed" || activity.status === "error";
+  const title = friendlyActivityTitle(activity);
+  const status = friendlyActivityStatus(activity.status);
   return (
     <section className="activity-timeline" aria-live="polite">
       <div className="activity-heading">
-        <span>AGENT ACTIVITY</span>
-        <strong>{activity.label}</strong>
-        <small>{terminal ? (activity.status === "completed" ? "后台任务已完成" : "执行遇到问题") : activity.status === "landed" ? "文件已可查看，Agent 后台收尾中" : "正在执行"}</small>
+        <span>小搭进度</span>
+        <strong>{title}</strong>
+        <small>{status}</small>
       </div>
       <ol>
         {activity.events.map((event, index) => {
+          const displayEvent = friendlyActivityEvent(event);
           const next = activity.events[index + 1];
           const elapsed = next ? next.at_ms - event.at_ms : null;
           const isCurrent = index === activity.events.length - 1 && !terminal;
           return (
             <li className={`${isCurrent ? "current" : "done"} ${event.state === "error" ? "failed" : ""}`} key={event.event_id}>
               <i>{event.state === "error" ? "!" : isCurrent ? "" : "✓"}</i>
-              <p><strong>{event.label}</strong>{event.detail && <small>{event.detail}</small>}</p>
+              <p><strong>{displayEvent.label}</strong>{displayEvent.detail && <small>{displayEvent.detail}</small>}</p>
               <time>{isCurrent ? "进行中" : elapsed === null ? "完成" : formatStageDuration(elapsed)}</time>
             </li>
           );
@@ -121,9 +301,65 @@ function makeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function readStoredSessions() {
+  if (typeof window === "undefined") return [] as WorkspaceSession[];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SESSIONS_STORAGE_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is WorkspaceSession => Boolean(item?.project_id && item?.title))
+      .slice(0, 60);
+  } catch {
+    return [];
+  }
+}
+
+function readStoredChat(projectId: string) {
+  if (typeof window === "undefined" || !projectId) return [] as ChatMessage[];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(chatStorageKey(projectId)) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is ChatMessage => item?.role === "user" || item?.role === "assistant")
+      .slice(-80);
+  } catch {
+    return [];
+  }
+}
+
+function summarizeProjectTitle(message: string) {
+  const cleaned = message
+    .replace(/\s+/g, " ")
+    .replace(/[，。！？；,.!?;]+/g, " ")
+    .trim();
+  if (!cleaned) return "新的小作品";
+  const prefix = cleaned.slice(0, 18);
+  return cleaned.length > 18 ? `${prefix}…` : prefix;
+}
+
+function makeSessionRecord(projectId: string, title = "未命名作品"): WorkspaceSession {
+  const now = new Date().toISOString();
+  return {
+    project_id: projectId,
+    title,
+    created_at: now,
+    updated_at: now,
+    first_prompt_named: false,
+    renamed: false,
+  };
+}
+
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   return `${Math.round(bytes / 1024)} KB`;
+}
+
+function browserRelativePath(file: BrowserFile) {
+  return file.webkitRelativePath || file.name;
+}
+
+function materialUrl(storedName: string) {
+  return storedName.split("/").map((part) => encodeURIComponent(part)).join("/");
 }
 
 function materialKind(contentType: string) {
@@ -179,6 +415,12 @@ function normalizePlan(raw: {
 }
 
 export default function NodeWorkspace() {
+  const [appMode, setAppMode] = useState<AppMode>("builder");
+  const [sessions, setSessions] = useState<WorkspaceSession[]>([]);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState("");
+  const [renamingSessionId, setRenamingSessionId] = useState("");
+  const [renameValue, setRenameValue] = useState("");
   const [prompt, setPrompt] = useState("");
   const [workflowMode, setWorkflowMode] = useState<WorkflowMode>("create");
   const [revisionRound, setRevisionRound] = useState(0);
@@ -196,6 +438,7 @@ export default function NodeWorkspace() {
   const [writtenFiles, setWrittenFiles] = useState<GeneratedFile[]>([]);
   const [sources, setSources] = useState<Partial<Record<SiteFilename, string>>>({});
   const [stepSummaries, setStepSummaries] = useState<Partial<Record<StepOutput, string>>>({});
+  const [stepPrompts, setStepPrompts] = useState<Partial<Record<StepOutput, string>>>({});
   const [isPlanning, setIsPlanning] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
@@ -212,7 +455,17 @@ export default function NodeWorkspace() {
   const [isUploadingMaterials, setIsUploadingMaterials] = useState(false);
   const [materialUploadError, setMaterialUploadError] = useState("");
   const [workspaceNotice, setWorkspaceNotice] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatAttachments, setChatAttachments] = useState<DraftAttachment[]>([]);
+  const [isChatSending, setIsChatSending] = useState(false);
+  const [chatStatus, setChatStatus] = useState("");
+  const [downloadingProjectId, setDownloadingProjectId] = useState("");
+  const [isDirectRunning, setIsDirectRunning] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatFolderInputRef = useRef<HTMLInputElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -225,15 +478,49 @@ export default function NodeWorkspace() {
         if (data.resolved_model) setAgentModel(data.resolved_model);
       })
       .catch(() => setHealth("offline"));
-    fetch(`${API_URL}/api/projects/new`, {
-      method: "POST",
-      signal: controller.signal,
-    })
-      .then((response) => response.json())
-      .then((data: { project_id: string }) => setProjectId(data.project_id))
-      .catch(() => setError("无法创建新的空白项目"));
+    const savedSessions = readStoredSessions();
+    if (savedSessions.length > 0) {
+      const latest = [...savedSessions].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+      setSessions(savedSessions);
+      setSessionsLoaded(true);
+      setActiveSessionId(latest.project_id);
+      resetWorkspace(latest.project_id, latest.title);
+      void refreshCurrentWorkspace(latest.project_id, true);
+      setChatMessages(readStoredChat(latest.project_id));
+    } else {
+      fetch(`${API_URL}/api/projects/new`, {
+        method: "POST",
+        signal: controller.signal,
+      })
+        .then((response) => response.json())
+        .then((data: { project_id: string }) => {
+          const session = makeSessionRecord(data.project_id);
+          setSessions([session]);
+          setSessionsLoaded(true);
+          setActiveSessionId(session.project_id);
+          resetWorkspace(session.project_id, session.title);
+          setChatMessages([]);
+        })
+        .catch(() => {
+          setSessionsLoaded(true);
+          setError("无法创建新的空白项目");
+        });
+    }
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!sessionsLoaded || typeof window === "undefined") return;
+    window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+  }, [sessions, sessionsLoaded]);
+
+  useEffect(() => {
+    if (!activeSessionId || typeof window === "undefined") return;
+    window.localStorage.setItem(
+      chatStorageKey(activeSessionId),
+      JSON.stringify(chatMessages.slice(-80)),
+    );
+  }, [activeSessionId, chatMessages]);
 
   useEffect(() => {
     if (projectId === "studio-draft") return;
@@ -312,8 +599,8 @@ export default function NodeWorkspace() {
   const promptWillRevise = workflowMode === "revise" || canAutoRevise;
 
   const healthText = {
-    checking: "正在连接 Agent",
-    ready: `${agentProvider} · ${agentModel}`,
+    checking: "正在连接",
+    ready: "Agent 已连接",
     "needs-key": "等待 API Key",
     offline: "Agent 后端未启动",
   }[health];
@@ -334,7 +621,10 @@ export default function NodeWorkspace() {
     setIsUploadingMaterials(true);
     setMaterialUploadError("");
     const formData = new FormData();
-    drafts.forEach((item) => formData.append("files", item.file));
+    drafts.forEach((item) => {
+      formData.append("files", item.file);
+      formData.append("relative_paths", item.relativePath);
+    });
     try {
       const response = await fetch(`${API_URL}/api/projects/${projectId}/materials`, {
         method: "POST",
@@ -354,11 +644,16 @@ export default function NodeWorkspace() {
   };
 
   const selectFiles = (event: ChangeEvent<HTMLInputElement>) => {
-    const available = Math.max(0, 12 - storedAttachments.length - attachments.length);
-    const chosen = Array.from(event.target.files ?? [])
+    const available = Math.max(0, MAX_MATERIALS - storedAttachments.length - attachments.length);
+    const chosen = Array.from(event.target.files ?? []) as BrowserFile[];
+    const selectedFiles = chosen
       .filter((file) => file.size <= 10 * 1024 * 1024)
       .slice(0, available);
-    const drafts = chosen.map((file) => ({ id: makeId("material"), file }));
+    const drafts = selectedFiles.map((file) => ({
+      id: makeId("material"),
+      file,
+      relativePath: browserRelativePath(file),
+    }));
     setAttachments((current) => [...current, ...drafts]);
     void uploadMaterials(drafts);
     event.target.value = "";
@@ -376,9 +671,9 @@ export default function NodeWorkspace() {
     }
   };
 
-  const loadVersions = async () => {
+  const loadVersions = async (targetProjectId = projectId) => {
     try {
-      const response = await fetch(`${API_URL}/api/projects/${projectId}/versions`);
+      const response = await fetch(`${API_URL}/api/projects/${targetProjectId}/versions`);
       if (!response.ok) return;
       const data = (await response.json()) as { versions: ProjectVersion[] };
       setVersions(data.versions);
@@ -412,7 +707,10 @@ export default function NodeWorkspace() {
     formData.append("project_id", projectId);
     formData.append("mode", requestMode);
     formData.append("client_started_at_ms", String(clientStartedAtMs));
-    attachments.forEach((item) => formData.append("files", item.file));
+    attachments.forEach((item) => {
+      formData.append("files", item.file);
+      formData.append("relative_paths", item.relativePath);
+    });
     try {
       const response = await fetch(`${API_URL}/api/workflow/plan`, {
         method: "POST",
@@ -431,8 +729,25 @@ export default function NodeWorkspace() {
       setAttachments([]);
       setCompleted([]);
       setStepSummaries({});
+      setStepPrompts({});
+      touchSession(projectId);
       if (requestMode === "create") {
-        setProjectTitle(message.length > 18 ? `${message.slice(0, 18)}…` : message);
+        const autoTitle = summarizeProjectTitle(message);
+        const currentSession = sessions.find((session) => session.project_id === projectId);
+        if (!currentSession?.first_prompt_named && !currentSession?.renamed) {
+          setProjectTitle(autoTitle);
+          const now = new Date().toISOString();
+          setSessions((current) => current.map((session) =>
+            session.project_id === projectId
+              ? {
+                  ...session,
+                  title: autoTitle,
+                  first_prompt_named: true,
+                  updated_at: now,
+                }
+              : session,
+          ));
+        }
       }
       const firstActionableStep = normalizedPlan.steps.findIndex(
         (step) => step.needs_change,
@@ -500,7 +815,7 @@ export default function NodeWorkspace() {
               : "初始作品检查完成",
           }),
         });
-        if (!response.ok) throw new Error(`版本归档失败（${response.status}）`);
+        if (!response.ok) throw new Error(`作品保存失败（${response.status}）`);
         const data = (await response.json()) as {
           version: ProjectVersion;
           versions: ProjectVersion[];
@@ -514,13 +829,13 @@ export default function NodeWorkspace() {
         setCompleted((current) => [...current, "preview"]);
         setStepSummaries((current) => ({
           ...current,
-          preview: `${data.version.version_id} 已完成原子归档，可以随时打开。`,
+          preview: `${data.version.version_id} 已保存成正式作品，可以随时打开。`,
         }));
         setPrompt("");
         setPanelMode("preview");
       } catch (reason) {
         setFailedOutput("preview");
-        setError(reason instanceof Error ? reason.message : "版本归档失败");
+        setError(reason instanceof Error ? reason.message : "作品保存失败");
         await refreshActivity();
       } finally {
         setRunningOutput(null);
@@ -537,6 +852,7 @@ export default function NodeWorkspace() {
           message: prompt.trim(),
           plan,
           step,
+          step_prompt: stepPrompts[step.output]?.trim() ?? "",
           attachments: storedAttachments,
           client_started_at_ms: clientStartedAtMs,
         }),
@@ -571,6 +887,118 @@ export default function NodeWorkspace() {
     }
   };
 
+  const runPlanToEnd = async () => {
+    if (!plan || isPlanning || runningOutput || isDirectRunning) return;
+    if (!hasPendingActionableStep) {
+      showWorkspaceNotice("这个作品已经跑到底了，可以直接预览或下载。");
+      return;
+    }
+
+    setIsDirectRunning(true);
+    setFailedOutput(null);
+    setError("");
+    setActivity(null);
+    showWorkspaceNotice("小搭开始一键到底：会按顺序写完文件并保存预览。");
+
+    let localCompleted = [...completed];
+    let currentOutput: StepOutput | null = null;
+    const markCompleted = (output: StepOutput) => {
+      localCompleted = [...localCompleted.filter((item) => item !== output), output];
+      setCompleted(localCompleted);
+    };
+
+    try {
+      for (const [index, step] of plan.steps.entries()) {
+        if (workflowMode === "revise" && !step.needs_change) continue;
+        if (localCompleted.includes(step.output)) continue;
+
+        currentOutput = step.output;
+        setSelectedStep(index);
+        setPanelMode("step");
+        setRunningOutput(step.output);
+        setFailedOutput(null);
+        setActivity(null);
+
+        if (step.output === "preview") {
+          const response = await fetch(`${API_URL}/api/workflow/finalize`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              project_id: projectId,
+              message: prompt.trim(),
+              summary: workflowMode === "revise"
+                ? `第 ${revisionRound} 轮修改检查完成`
+                : "初始作品检查完成",
+            }),
+          });
+          if (!response.ok) throw new Error(`作品保存失败（${response.status}）`);
+          const data = (await response.json()) as {
+            version: ProjectVersion;
+            versions: ProjectVersion[];
+            activity_id: string;
+          };
+          setVersions(data.versions);
+          await refreshActivity(data.activity_id);
+          setSelectedVersion(null);
+          setPreviewUrl(`${API_URL}/api/projects/${projectId}/preview?v=${Date.now()}`);
+          setResultUrl(`${API_URL}/p/${projectId}`);
+          markCompleted("preview");
+          setStepSummaries((current) => ({
+            ...current,
+            preview: `${data.version.version_id} 已保存成正式作品，可以随时打开。`,
+          }));
+          setPrompt("");
+          setPanelMode("preview");
+          continue;
+        }
+
+        const response = await fetch(`${API_URL}/api/workflow/step`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            project_id: projectId,
+            message: prompt.trim(),
+            plan,
+            step,
+            step_prompt: stepPrompts[step.output]?.trim() ?? "",
+            attachments: storedAttachments,
+            client_started_at_ms: Date.now(),
+          }),
+        });
+        if (!response.ok) {
+          const body = await response.text();
+          let detail = body;
+          try {
+            const parsed = JSON.parse(body) as { detail?: string };
+            detail = parsed.detail || body;
+          } catch {
+            // Keep a non-JSON backend response as-is.
+          }
+          throw new Error(detail || `节点执行失败（${response.status}）`);
+        }
+        const data = (await response.json()) as StepResponse;
+        await refreshActivity(data.activity_id);
+        setWrittenFiles((current) => [
+          ...current.filter((file) => file.name !== data.file.name),
+          { name: data.file.name, size: data.file.size },
+        ]);
+        setSources((current) => ({ ...current, [data.file.name]: data.file.content }));
+        setStepSummaries((current) => ({ ...current, [step.output]: data.summary }));
+        markCompleted(step.output);
+        setSelectedFile(data.file.name);
+        setPanelMode("file");
+      }
+      showWorkspaceNotice("作品已经一键生成完成，可以预览、下载或继续修改。");
+    } catch (reason) {
+      if (currentOutput) setFailedOutput(currentOutput);
+      setError(reason instanceof Error ? reason.message : "一键生成失败");
+      await refreshActivity();
+    } finally {
+      setRunningOutput(null);
+      setIsDirectRunning(false);
+    }
+  };
+
   const selectStep = (index: number) => {
     if (!plan) return;
     const step = plan.steps[index];
@@ -594,15 +1022,20 @@ export default function NodeWorkspace() {
     });
   };
 
+  const updateStepPrompt = (output: StepOutput, value: string) => {
+    if (["done", "skipped"].includes(getStepState(selectedStep))) return;
+    setStepPrompts((current) => ({ ...current, [output]: value }));
+  };
+
   const showWorkspaceNotice = (message: string) => {
     setWorkspaceNotice(message);
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => setWorkspaceNotice(""), 3200);
   };
 
-  const resetWorkspace = (nextProjectId: string) => {
+  const resetWorkspace = (nextProjectId: string, nextTitle = "未命名作品") => {
     setProjectId(nextProjectId);
-    setProjectTitle("未命名作品");
+    setProjectTitle(nextTitle);
     setWorkflowMode("create");
     setRevisionRound(0);
     setPrompt("");
@@ -618,6 +1051,7 @@ export default function NodeWorkspace() {
     setWrittenFiles([]);
     setSources({});
     setStepSummaries({});
+    setStepPrompts({});
     setPreviewUrl(null);
     setResultUrl(null);
     setVersions([]);
@@ -628,30 +1062,92 @@ export default function NodeWorkspace() {
     setError("");
   };
 
+  const touchSession = (targetProjectId = projectId) => {
+    const now = new Date().toISOString();
+    setSessions((current) => current.map((session) =>
+      session.project_id === targetProjectId
+        ? { ...session, updated_at: now }
+        : session,
+    ));
+  };
+
+  const activateSession = (session: WorkspaceSession) => {
+    if (session.project_id === projectId) return;
+    setActiveSessionId(session.project_id);
+    resetWorkspace(session.project_id, session.title);
+    setChatMessages(readStoredChat(session.project_id));
+    void refreshCurrentWorkspace(session.project_id, true);
+    touchSession(session.project_id);
+  };
+
+  const beginRenameSession = (session: WorkspaceSession) => {
+    setRenamingSessionId(session.project_id);
+    setRenameValue(session.title);
+  };
+
+  const commitRenameSession = (targetProjectId = renamingSessionId) => {
+    const nextTitle = renameValue.trim();
+    if (!targetProjectId || !nextTitle) {
+      setRenamingSessionId("");
+      return;
+    }
+    const now = new Date().toISOString();
+    setSessions((current) => current.map((session) =>
+      session.project_id === targetProjectId
+        ? { ...session, title: nextTitle, renamed: true, updated_at: now }
+        : session,
+    ));
+    if (targetProjectId === projectId) setProjectTitle(nextTitle);
+    setRenamingSessionId("");
+    setRenameValue("");
+  };
+
+  const removeSessionFromHistory = async (targetProjectId: string) => {
+    if (sessions.length <= 1) {
+      await createBlankWorkspace();
+      setSessions((current) => current.filter((session) => session.project_id !== targetProjectId));
+      if (typeof window !== "undefined") window.localStorage.removeItem(chatStorageKey(targetProjectId));
+      showWorkspaceNotice("已从历史里移除旧会话，并打开一个新的空白项目。");
+      return;
+    }
+    const remaining = sessions.filter((session) => session.project_id !== targetProjectId);
+    setSessions(remaining);
+    if (typeof window !== "undefined") window.localStorage.removeItem(chatStorageKey(targetProjectId));
+    if (targetProjectId === projectId) {
+      activateSession([...remaining].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]);
+    }
+    showWorkspaceNotice("已从左侧历史里移除这个会话；硬盘里的项目文件没有被删除。");
+  };
+
   const createBlankWorkspace = async () => {
     setIsRefreshing(true);
     setError("");
     let nextProjectId = makeId("studio");
+    let nextSession = makeSessionRecord(nextProjectId);
     try {
       const response = await fetch(`${API_URL}/api/projects/new`, { method: "POST" });
       if (!response.ok) throw new Error(`无法创建新工作区（${response.status}）`);
       const data = (await response.json()) as { project_id: string };
       nextProjectId = data.project_id;
+      nextSession = makeSessionRecord(nextProjectId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "无法创建新工作区");
     } finally {
-      resetWorkspace(nextProjectId);
+      setSessions((current) => [nextSession, ...current.filter((session) => session.project_id !== nextProjectId)]);
+      setActiveSessionId(nextProjectId);
+      resetWorkspace(nextProjectId, nextSession.title);
+      setChatMessages([]);
       setRefreshDialogOpen(false);
       setIsRefreshing(false);
-      showWorkspaceNotice("已切换到新的空白工作区，原项目文件仍保留在后台。");
+      showWorkspaceNotice("已在左侧新建一个空白项目，原项目会留在历史里。");
     }
   };
 
-  const refreshCurrentWorkspace = async () => {
-    setIsRefreshing(true);
+  const refreshCurrentWorkspace = async (targetProjectId = projectId, quiet = false) => {
+    if (!quiet) setIsRefreshing(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/api/projects/${projectId}/files`);
+      const response = await fetch(`${API_URL}/api/projects/${targetProjectId}/files`);
       if (!response.ok) throw new Error(`工作区刷新失败（${response.status}）`);
       const data = (await response.json()) as ProjectManifest;
       const files: GeneratedFile[] = data.files
@@ -660,7 +1156,7 @@ export default function NodeWorkspace() {
       const sourceEntries = await Promise.all(
         files.map(async (file) => {
           const sourceResponse = await fetch(
-            `${API_URL}/api/projects/${projectId}/source/${file.name}`,
+            `${API_URL}/api/projects/${targetProjectId}/source/${file.name}`,
           );
           if (!sourceResponse.ok) throw new Error(`无法重新读取 ${file.name}`);
           return [file.name, await sourceResponse.text()] as const;
@@ -688,24 +1184,35 @@ export default function NodeWorkspace() {
         setPanelMode("brief");
       }
       if (data.preview_ready) {
-        setPreviewUrl(`${API_URL}/api/projects/${projectId}/preview?v=${Date.now()}`);
-        setResultUrl(`${API_URL}/p/${projectId}`);
+        setPreviewUrl(`${API_URL}/api/projects/${targetProjectId}/preview?v=${Date.now()}`);
+        setResultUrl(`${API_URL}/p/${targetProjectId}`);
       } else {
         setPreviewUrl(null);
         setResultUrl(null);
         if (panelMode === "preview") setPanelMode("brief");
       }
-      await loadVersions();
-      setRefreshDialogOpen(false);
-      showWorkspaceNotice(
-        files.length > 0
-          ? `刷新完成：已从磁盘重新读取 ${files.length} 个代码文件。`
-          : "刷新完成：这个项目目前确实还没有生成代码文件。",
-      );
+      await loadVersions(targetProjectId);
+      try {
+        const materialsResponse = await fetch(`${API_URL}/api/projects/${targetProjectId}/materials`);
+        if (materialsResponse.ok) {
+          const materialsData = (await materialsResponse.json()) as { materials?: StoredAttachment[] };
+          setStoredAttachments(materialsData.materials ?? []);
+        }
+      } catch {
+        // Materials can be refreshed again later.
+      }
+      if (!quiet) {
+        setRefreshDialogOpen(false);
+        showWorkspaceNotice(
+          files.length > 0
+            ? `刷新完成：已从磁盘重新读取 ${files.length} 个代码文件。`
+            : "刷新完成：这个项目目前确实还没有生成代码文件。",
+        );
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "工作区刷新失败");
     } finally {
-      setIsRefreshing(false);
+      if (!quiet) setIsRefreshing(false);
     }
   };
 
@@ -721,6 +1228,7 @@ export default function NodeWorkspace() {
     setPanelMode("brief");
     setSelectedFile(null);
     setStepSummaries({});
+    setStepPrompts({});
     setSelectedVersion(null);
     setActivity(null);
     setError("");
@@ -744,8 +1252,224 @@ export default function NodeWorkspace() {
     }
   };
 
+  const projectDownloadUrl = (targetProjectId = projectId, title = projectTitle) =>
+    `${API_URL}/api/projects/${targetProjectId}/download?title=${encodeURIComponent(title)}`;
+
+  const downloadProjectPackage = async (targetProjectId = projectId, title = projectTitle) => {
+    if (!targetProjectId || targetProjectId === "studio-draft") {
+      showWorkspaceNotice("先新建并生成一个网页作品，再下载作品包。");
+      return;
+    }
+    setDownloadingProjectId(targetProjectId);
+    try {
+      const response = await fetch(`${API_URL}/api/projects/${targetProjectId}/files`);
+      if (!response.ok) throw new Error(`项目检查失败（${response.status}）`);
+      const manifest = (await response.json()) as ProjectManifest;
+      if (!manifest.preview_ready) {
+        showWorkspaceNotice("这个项目还没生成完整网页，等三个代码文件都完成后再下载。");
+        return;
+      }
+      touchSession(targetProjectId);
+      window.location.href = projectDownloadUrl(targetProjectId, title);
+    } catch {
+      showWorkspaceNotice("暂时没找到这个作品包，请先打开项目确认它已经生成完成。");
+    } finally {
+      setDownloadingProjectId("");
+    }
+  };
+
+  const downloadCurrentProject = () => {
+    if (writtenFiles.length !== 3) {
+      showWorkspaceNotice("三个代码文件都生成后，就能下载完整作品包。");
+      return;
+    }
+    void downloadProjectPackage(projectId, projectTitle);
+  };
+
+  const copyStartCommand = async () => {
+    try {
+      await navigator.clipboard.writeText("python -m http.server 8000");
+      showWorkspaceNotice("已复制 Windows 启动命令：下载解压后，在作品文件夹里运行它。");
+    } catch {
+      showWorkspaceNotice("Windows 启动命令：python -m http.server 8000");
+    }
+  };
+
+  const selectChatFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? []) as BrowserFile[];
+    const selectedFiles = chosen
+      .filter((file) => file.size <= 10 * 1024 * 1024)
+      .slice(0, MAX_MATERIALS);
+    const drafts = selectedFiles.map((file) => ({
+      id: makeId("chat-file"),
+      file,
+      relativePath: browserRelativePath(file),
+    }));
+    setChatAttachments((current) => [...current, ...drafts]);
+    event.target.value = "";
+  };
+
+  const patchChatMessage = (messageId: string, updater: (message: ChatMessage) => ChatMessage) => {
+    setChatMessages((current) => current.map((message) =>
+      message.id === messageId ? updater(message) : message,
+    ));
+  };
+
+  const appendAssistantDelta = (messageId: string, delta: string) => {
+    patchChatMessage(messageId, (message) => ({
+      ...message,
+      content: `${message.content}${delta}`,
+      status: "",
+    }));
+  };
+
+  const handleChatEvent = async (event: Record<string, unknown>, assistantId: string) => {
+    const type = String(event.type || "");
+    if (type === "status") {
+      const status = String(event.content || "");
+      setChatStatus(status);
+      patchChatMessage(assistantId, (message) => ({ ...message, status }));
+    } else if (type === "attachments") {
+      const items = Array.isArray(event.items) ? event.items as StoredAttachment[] : [];
+      setStoredAttachments(items);
+    } else if (type === "plan") {
+      const summary = String(event.summary || "");
+      patchChatMessage(assistantId, (message) => ({
+        ...message,
+        status: summary ? `计划：${summary}` : "计划已生成",
+      }));
+    } else if (type === "file_written") {
+      const filename = String(event.name || "");
+      const size = Number(event.size || 0);
+      if (isSiteFilename(filename)) {
+        setWrittenFiles((current) => [
+          ...current.filter((file) => file.name !== filename),
+          { name: filename, size },
+        ]);
+      }
+    } else if (type === "preview") {
+      const preview = `${API_URL}${String(event.url || "")}?v=${Date.now()}`;
+      const link = `${API_URL}${String(event.link || "")}`;
+      setPreviewUrl(preview);
+      setResultUrl(link);
+      setPanelMode("preview");
+      patchChatMessage(assistantId, (message) => ({
+        ...message,
+        previewLink: link,
+        downloadLink: projectDownloadUrl(projectId, projectTitle),
+        status: "作品已经可以预览和下载",
+      }));
+      void refreshCurrentWorkspace(projectId, true);
+    } else if (type === "delta") {
+      appendAssistantDelta(assistantId, String(event.content || ""));
+    } else if (type === "error") {
+      const content = String(event.content || "Agent 遇到问题");
+      patchChatMessage(assistantId, (message) => ({
+        ...message,
+        content: message.content || content,
+        status: "遇到问题",
+      }));
+      setError(content);
+    } else if (type === "done") {
+      setChatStatus("");
+      patchChatMessage(assistantId, (message) => ({
+        ...message,
+        status: "",
+      }));
+      touchSession(projectId);
+    }
+  };
+
+  const sendChatMessage = async () => {
+    const message = chatInput.trim();
+    if (!message || isChatSending || projectId === "studio-draft") return;
+    setIsChatSending(true);
+    setError("");
+    const userMessage: ChatMessage = {
+      id: makeId("chat-user"),
+      role: "user",
+      content: message,
+      attachments: chatAttachments.map((item) => item.relativePath),
+    };
+    const assistantId = makeId("chat-assistant");
+    const assistantMessage: ChatMessage = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+      status: "小搭正在思考",
+    };
+    setChatMessages((current) => [...current, userMessage, assistantMessage]);
+    setChatInput("");
+    const currentSession = sessions.find((session) => session.project_id === projectId);
+    if (!currentSession?.first_prompt_named && !currentSession?.renamed) {
+      const autoTitle = summarizeProjectTitle(message);
+      const now = new Date().toISOString();
+      setProjectTitle(autoTitle);
+      setSessions((current) => current.map((session) =>
+        session.project_id === projectId
+          ? { ...session, title: autoTitle, first_prompt_named: true, updated_at: now }
+          : session,
+      ));
+    }
+
+    const drafts = chatAttachments;
+    setChatAttachments([]);
+    const formData = new FormData();
+    formData.append("message", message);
+    formData.append("project_id", projectId);
+    formData.append(
+      "history",
+      JSON.stringify(
+        chatMessages
+          .filter((item) => item.content.trim())
+          .slice(-8)
+          .map((item) => ({ role: item.role, content: item.content })),
+      ),
+    );
+    drafts.forEach((item) => {
+      formData.append("files", item.file);
+      formData.append("relative_paths", item.relativePath);
+    });
+
+    try {
+      const response = await fetch(`${API_URL}/api/chat`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!response.ok || !response.body) throw new Error(`Agent 对话失败（${response.status}）`);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+        const chunks = buffer.split("\n\n");
+        buffer = chunks.pop() ?? "";
+        for (const chunk of chunks) {
+          const line = chunk.split("\n").find((item) => item.startsWith("data:"));
+          if (!line) continue;
+          const payload = JSON.parse(line.replace(/^data:\s*/, "")) as Record<string, unknown>;
+          await handleChatEvent(payload, assistantId);
+        }
+        if (done) break;
+      }
+    } catch (reason) {
+      const content = reason instanceof Error ? reason.message : "Agent 对话失败";
+      setError(content);
+      patchChatMessage(assistantId, (messageItem) => ({
+        ...messageItem,
+        content: messageItem.content || content,
+        status: "遇到问题",
+      }));
+    } finally {
+      setIsChatSending(false);
+      setChatStatus("");
+    }
+  };
+
   const currentStep = plan?.steps[selectedStep];
   const currentStepState = plan ? getStepState(selectedStep) : "locked";
+  const currentStepPrompt = currentStep ? stepPrompts[currentStep.output] ?? "" : "";
 
   return (
     <main className="studio-app">
@@ -760,9 +1484,10 @@ export default function NodeWorkspace() {
           <code>/{projectId}</code>
         </div>
         <div className="top-actions">
-          <span className="zoom-tip" aria-label="使用 Command 加号或减号缩放页面" title="⌘ + 放大 · ⌘ − 缩小 · ⌘ 0 还原">
-            <kbd>⌘</kbd><kbd>＋</kbd><span>缩放</span>
-          </span>
+          <div className="mode-switch" aria-label="切换工作模式">
+            <button className={appMode === "builder" ? "active" : ""} onClick={() => setAppMode("builder")} type="button">作品工坊</button>
+            <button className={appMode === "chat" ? "active" : ""} onClick={() => setAppMode("chat")} type="button">Agent 对话</button>
+          </div>
           <button type="button" onClick={() => setRefreshDialogOpen(true)}>↻ 刷新工作区</button>
           <button type="button" onClick={() => void createBlankWorkspace()}>＋ 新建作品</button>
           <span className={`agent-status ${health}`}><i />{healthText}</span>
@@ -782,6 +1507,54 @@ export default function NodeWorkspace() {
             <span>{completedFileCount}/3</span>
           </div>
           <div className="project-root">
+            <section className="session-shelf" aria-label="项目会话历史">
+              <div className="session-shelf-head">
+                <span>会话历史</span>
+                <button disabled={isRefreshing || isPlanning || Boolean(runningOutput)} onClick={() => void createBlankWorkspace()} type="button">＋ 新建</button>
+              </div>
+              <div className="session-list">
+                {[...sessions].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map((session) => {
+                  const isActive = session.project_id === projectId;
+                  const isRenaming = renamingSessionId === session.project_id;
+                  return (
+                    <article className={`session-item ${isActive ? "active" : ""}`} key={session.project_id}>
+                      {isRenaming ? (
+                        <input
+                          autoFocus
+                          aria-label="修改会话名称"
+                          onBlur={() => commitRenameSession(session.project_id)}
+                          onChange={(event) => setRenameValue(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") commitRenameSession(session.project_id);
+                            if (event.key === "Escape") setRenamingSessionId("");
+                          }}
+                          value={renameValue}
+                        />
+                      ) : (
+                        <button className="session-open" onClick={() => activateSession(session)} type="button">
+                          <strong>{session.title}</strong>
+                          <small>{session.project_id}</small>
+                        </button>
+                      )}
+                      <div className="session-actions">
+                        <button
+                          aria-label={`下载 ${session.title} 的作品包`}
+                          className="session-download"
+                          disabled={downloadingProjectId === session.project_id}
+                          onClick={() => void downloadProjectPackage(session.project_id, session.title)}
+                          title="下载作品包"
+                          type="button"
+                        >
+                          {downloadingProjectId === session.project_id ? "…" : "⤓"}
+                        </button>
+                        <button aria-label={`重命名 ${session.title}`} onClick={() => beginRenameSession(session)} type="button">Rename</button>
+                        <button aria-label={`从历史移除 ${session.title}`} onClick={() => void removeSessionFromHistory(session.project_id)} type="button">删除</button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
             <div className="root-line"><span>⌄</span><strong>{projectId}</strong></div>
             <div className="tree-branch" aria-live="polite">
               {SITE_FILES.map((filename) => {
@@ -809,7 +1582,7 @@ export default function NodeWorkspace() {
                     type="button"
                   >
                     <span className={`file-icon ${meta.color}`}>{meta.icon}</span>
-                    <span><strong>{filename}</strong><small>{isWritten ? (needsRevision ? `审阅发现需要修改 · ${formatBytes(file?.size ?? 0)}` : reviewPassed ? `审阅通过，无需修改 · ${formatBytes(file?.size ?? 0)}` : completed.includes(filename) ? `本轮已落盘 · ${formatBytes(file?.size ?? 0)}` : `已在磁盘 · ${formatBytes(file?.size ?? 0)}`) : "尚未落盘 · 等待对应节点"}</small></span>
+                    <span><strong>{filename}</strong><small>{isWritten ? (needsRevision ? `审阅发现需要修改 · ${formatBytes(file?.size ?? 0)}` : reviewPassed ? `审阅通过，无需修改 · ${formatBytes(file?.size ?? 0)}` : completed.includes(filename) ? `本轮已保存 · ${formatBytes(file?.size ?? 0)}` : `已在磁盘 · ${formatBytes(file?.size ?? 0)}`) : "还没保存 · 等待对应节点"}</small></span>
                     <i>{needsRevision ? "!" : isWritten ? "✓" : "○"}</i>
                   </button>
                 );
@@ -818,8 +1591,8 @@ export default function NodeWorkspace() {
                 <div className="material-folder">
                   <div><span>⌄</span><strong>materials</strong><small>{storedAttachments.length + attachments.length}</small></div>
                   {[
-                    ...storedAttachments.map((item) => item.original_name),
-                    ...attachments.map((item) => item.file.name),
+                    ...storedAttachments.map((item) => item.relative_path || item.original_name),
+                    ...attachments.map((item) => item.relativePath),
                   ].map((name, index) => <span key={`${name}-${index}`}>↳ {name}</span>)}
                 </div>
               )}
@@ -856,11 +1629,13 @@ export default function NodeWorkspace() {
           <div className="explorer-progress" aria-live="polite">
             <div><span>构建进度</span><strong>{progress}%</strong></div>
             <i><b style={{ width: `${progress}%` }} /></i>
-            <p>{workflowMode === "revise" ? (plan ? `第 ${revisionRound} 轮：逐个运行节点，对应旧文件会在这一刻更新。` : `第 ${revisionRound} 轮：现有文件不会消失，先描述这次具体想改什么。`) : (plan ? "每运行一个节点，左侧就会多一个真实文件。" : "先在中间输入 Prompt，Agent 会拆出构建路线。")}</p>
+            <p>{workflowMode === "revise" ? (plan ? `第 ${revisionRound} 轮：可以逐个运行节点，也可以点“一键到底”。` : `第 ${revisionRound} 轮：现有文件不会消失，先描述这次具体想改什么。`) : (plan ? "可以逐个运行节点，也可以点“一键到底”自动生成到预览。" : "先在中间输入 Prompt，Agent 会拆出构建路线。")}</p>
           </div>
         </aside>
 
         <section className="graph-pane">
+          {appMode === "builder" ? (
+            <>
           <div className="prompt-dock">
             <div className="prompt-number">{promptWillRevise ? `R${workflowMode === "revise" ? revisionRound : revisionRound + 1}` : "01"}</div>
             <div className="prompt-copy">
@@ -882,13 +1657,25 @@ export default function NodeWorkspace() {
                 <span className="prompt-mode-hint">{workflowMode === "revise" ? "正在修改当前作品" : "检测到已有完成作品，提交后自动进入下一轮修改"} · 会保留现有文件与素材</span>
               )}
             </div>
-            <button
-              disabled={!prompt.trim() || isPlanning || isUploadingMaterials || health !== "ready" || projectId === "studio-draft"}
-              onClick={() => void analyzePrompt(Date.now())}
-              type="button"
-            >
-              {isPlanning ? "正在审阅…" : promptWillRevise ? "审阅并规划修改" : plan ? "重新分析" : "分析并拆解"}<span>→</span>
-            </button>
+            <div className="prompt-actions">
+              <button
+                disabled={!prompt.trim() || isPlanning || isUploadingMaterials || health !== "ready" || projectId === "studio-draft" || isDirectRunning}
+                onClick={() => void analyzePrompt(Date.now())}
+                type="button"
+              >
+                {isPlanning ? "正在审阅…" : promptWillRevise ? "审阅并规划修改" : plan ? "重新分析" : "分析并拆解"}<span>→</span>
+              </button>
+              {plan && (
+                <button
+                  className="direct-run-button"
+                  disabled={isPlanning || Boolean(runningOutput) || isDirectRunning || health !== "ready" || !hasPendingActionableStep}
+                  onClick={() => void runPlanToEnd()}
+                  type="button"
+                >
+                  {isDirectRunning ? "一键生成中…" : "一键到底"}<span>↓</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <section className="material-tray" aria-label="素材暂存区">
@@ -900,10 +1687,19 @@ export default function NodeWorkspace() {
               onChange={selectFiles}
               type="file"
             />
+            <input
+              ref={folderInputRef}
+              accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.pdf,.txt,.md"
+              className="hidden-file-input"
+              multiple
+              onChange={selectFiles}
+              type="file"
+              {...{ webkitdirectory: "", directory: "" }}
+            />
             <div className="material-tray-heading">
               <span className="material-tray-icon">◇</span>
-              <p><strong>素材暂存区</strong><small>在 Prompt 里点名“使用上传的小鸟形象”，Agent 会优先读取对应素材；后续修改轮次不会清空。</small></p>
-              <em>{storedAttachments.length + attachments.length}/12</em>
+              <p><strong>素材暂存区</strong><small>支持上传单个文件或整个素材文件夹；Agent 会收到相对路径清单，后续修改轮次不会清空。</small></p>
+              <em>{storedAttachments.length + attachments.length}/{MAX_MATERIALS}</em>
             </div>
             <div className="material-tray-items">
               {storedAttachments.map((item) => (
@@ -913,20 +1709,20 @@ export default function NodeWorkspace() {
                       <span
                         aria-hidden="true"
                         className="material-preview-image"
-                        style={{ backgroundImage: `url(${API_URL}/api/projects/${projectId}/materials/${encodeURIComponent(item.stored_name)})` }}
+                        style={{ backgroundImage: `url(${API_URL}/api/projects/${projectId}/materials/${materialUrl(item.stored_name)})` }}
                       />
                     ) : (
                       <b>{materialKind(item.content_type) === "pdf" ? "PDF" : "FILE"}</b>
                     )}
                   </span>
-                  <p><strong>{item.original_name}</strong><small>已保留 · {formatBytes(item.size)}</small></p>
+                  <p><strong>{item.original_name}</strong><small>{item.relative_path || item.web_path} · {formatBytes(item.size)}</small></p>
                   <i aria-label="会在后续轮次继续使用" title="会在后续轮次继续使用">✓</i>
                 </div>
               ))}
               {attachments.map((item) => (
                 <div className="material-item pending" key={item.id}>
                   <span className="material-thumb"><DraftMaterialThumb file={item.file} /></span>
-                  <p><strong>{item.file.name}</strong><small>{isUploadingMaterials ? "正在加入暂存区" : materialUploadError || "等待上传"} · {formatBytes(item.file.size)}</small></p>
+                  <p><strong>{item.file.name}</strong><small>{item.relativePath} · {isUploadingMaterials ? "正在加入暂存区" : materialUploadError || "等待上传"} · {formatBytes(item.file.size)}</small></p>
                   <button aria-label={`移除 ${item.file.name}`} onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== item.id))} type="button">×</button>
                 </div>
               ))}
@@ -934,19 +1730,29 @@ export default function NodeWorkspace() {
                 <p className="material-empty">还没有素材，可以上传角色图、草图或需求文档。</p>
               )}
             </div>
-            <button
-              className="material-upload-button"
-              disabled={isUploadingMaterials || isPlanning || Boolean(runningOutput) || (storedAttachments.length + attachments.length >= 12 && !materialUploadError)}
-              onClick={() => materialUploadError && attachments.length > 0 ? void uploadMaterials(attachments) : fileInputRef.current?.click()}
-              type="button"
-            >
-              <span>＋</span>{isUploadingMaterials ? "正在上传" : materialUploadError && attachments.length > 0 ? "重试上传" : storedAttachments.length + attachments.length >= 12 ? "暂存区已满" : "上传本地素材"}
-            </button>
+            <div className="material-actions">
+              <button
+                className="material-upload-button"
+                disabled={isUploadingMaterials || isPlanning || Boolean(runningOutput) || (storedAttachments.length + attachments.length >= MAX_MATERIALS && !materialUploadError)}
+                onClick={() => materialUploadError && attachments.length > 0 ? void uploadMaterials(attachments) : fileInputRef.current?.click()}
+                type="button"
+              >
+                <span>＋</span>{isUploadingMaterials ? "正在上传" : materialUploadError && attachments.length > 0 ? "重试上传" : storedAttachments.length + attachments.length >= MAX_MATERIALS ? "暂存区已满" : "上传素材"}
+              </button>
+              <button
+                className="material-upload-button folder"
+                disabled={isUploadingMaterials || isPlanning || Boolean(runningOutput) || storedAttachments.length + attachments.length >= MAX_MATERIALS}
+                onClick={() => folderInputRef.current?.click()}
+                type="button"
+              >
+                <span>▣</span>{storedAttachments.length + attachments.length >= MAX_MATERIALS ? "暂存区已满" : "上传文件夹"}
+              </button>
+            </div>
           </section>
 
           <div className="graph-heading">
             <div><small>{workflowMode === "revise" ? `REVISION ROUND ${revisionRound}` : "BUILD MAP"}</small><h1>{workflowMode === "revise" ? `第 ${revisionRound} 轮要修改什么` : "图形化构建路线"}</h1></div>
-            <div className="graph-legend">{workflowMode === "revise" && <span><i className="review" />审阅后需修改</span>}<span><i className="ready" />可运行</span><span><i className="done" />已落盘</span><span><i className="locked" />未解锁</span></div>
+            <div className="graph-legend">{workflowMode === "revise" && <span><i className="review" />审阅后需修改</span>}<span><i className="ready" />可运行</span><span><i className="done" />已保存</span><span><i className="locked" />未解锁</span></div>
           </div>
 
           <div className={`workflow-canvas ${plan ? "has-plan" : "is-empty"}`} aria-live="polite">
@@ -954,7 +1760,7 @@ export default function NodeWorkspace() {
               <div className="empty-map">
                 <span className="map-symbol">⌘</span>
                 <h2>{workflowMode === "revise" ? "说清楚这次想改哪里" : "路线会在这里长出来"}</h2>
-                <p>{workflowMode === "revise" ? "Agent 会读取左侧现有文件，先规划 HTML、样式和互动分别怎样修改，再让你逐个确认执行。" : "Agent 不会直接把网站全部做完。它会先判断页面、样式、互动与检查分别要做什么，再变成可点击的节点。"}</p>
+                <p>{workflowMode === "revise" ? "Agent 会读取左侧现有文件，先规划 HTML、样式和互动分别怎样修改；你可以逐个确认执行，也可以一键到底。" : "Agent 会先判断页面、样式、互动与检查分别要做什么，变成可点击节点；想省事也可以一键到底。"}</p>
                 <div><span>{workflowMode === "revise" ? "修改要求" : "Prompt"}</span><i>→</i><span>{workflowMode === "revise" ? "修改节点" : "步骤节点"}</span><i>→</i><span>{workflowMode === "revise" ? "更新文件" : "真实文件"}</span></div>
               </div>
             ) : (
@@ -973,13 +1779,13 @@ export default function NodeWorkspace() {
                       <button className="node-main" onClick={() => selectStep(index)} type="button">
                         <span className="node-index">{String(index + 2).padStart(2, "0")}</span>
                         <span className="node-icon">{stepFile?.icon ?? "↗"}</span>
-                        <span className="node-text"><small>{stepFile?.label ?? "运行检查"}</small><strong>{step.title}</strong><em>{step.detail}</em></span>
+                        <span className="node-text"><small>{stepFile?.label ?? "运行检查"}</small><strong>{step.title}</strong><em>{step.detail}</em>{isFile && stepPrompts[step.output] && <b className="node-prompt-badge">有补充提示</b>}</span>
                         <span className={`node-output ${state === "skipped" ? "review-clear" : workflowMode === "revise" && isFile ? "review-change" : ""}`}>{state === "skipped" ? "审阅：无需修改" : workflowMode === "revise" && isFile ? `需要修改 · ${step.output}` : step.output === "preview" ? "预览链接" : step.output}</span>
                       </button>
                       <div className="node-footer">
-                        <span><i />{{ locked: "等待上一节点", ready: "可以运行", running: "Agent 正在写入", done: "文件已经落盘", error: "执行失败，可重试", skipped: "审阅完成，无需修改" }[state]}</span>
-                        {state === "ready" && <button onClick={() => void runStep(index)} type="button">运行节点 →</button>}
-                        {state === "error" && <button onClick={() => void runStep(index)} type="button">重新运行 →</button>}
+                        <span><i />{{ locked: "等待上一节点", ready: "可以运行", running: "小搭正在写", done: "文件已经保存", error: "执行失败，可重试", skipped: "审阅完成，无需修改" }[state]}</span>
+                        {state === "ready" && <button disabled={isDirectRunning} onClick={() => void runStep(index)} type="button">运行节点 →</button>}
+                        {state === "error" && <button disabled={isDirectRunning} onClick={() => void runStep(index)} type="button">重新运行 →</button>}
                         {state === "done" && <button onClick={() => selectStep(index)} type="button">查看结果</button>}
                       </div>
                     </article>
@@ -988,17 +1794,131 @@ export default function NodeWorkspace() {
               </div>
             )}
           </div>
+            </>
+          ) : (
+            <section className="chat-workbench" aria-label="通用 Agent 对话平台">
+              <input
+                ref={chatFileInputRef}
+                accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.pdf,.txt,.md,.doc,.docx,.html,.css,.js,.json"
+                className="hidden-file-input"
+                multiple
+                onChange={selectChatFiles}
+                type="file"
+              />
+              <input
+                ref={chatFolderInputRef}
+                accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.pdf,.txt,.md,.html,.css,.js,.json"
+                className="hidden-file-input"
+                multiple
+                onChange={selectChatFiles}
+                type="file"
+                {...{ webkitdirectory: "", directory: "" }}
+              />
+              <div className="chat-hero">
+                <span>小搭 Agent</span>
+                <h1>像聊天一样做网页和小游戏</h1>
+                <p>可以发需求、继续修改、上传文件或整个素材文件夹。生成后会出现预览和下载按钮。</p>
+              </div>
+              <div className="chat-scroll" aria-live="polite">
+                {chatMessages.length === 0 ? (
+                  <div className="chat-empty">
+                    <strong>开始一个新对话</strong>
+                    <p>比如：帮我做一个像素风答题闯关小游戏，支持三关、分数和失败重来。</p>
+                  </div>
+                ) : chatMessages.map((message) => (
+                  <article className={`chat-bubble ${message.role}`} key={message.id}>
+                    <small>{message.role === "user" ? "你" : "小搭 Agent"}</small>
+                    {message.attachments && message.attachments.length > 0 && (
+                      <div className="chat-attachments">
+                        {message.attachments.map((name) => <span key={name}>📎 {name}</span>)}
+                      </div>
+                    )}
+                    <p>{message.content || message.status || "正在处理……"}</p>
+                    {message.status && message.content && <em>{message.status}</em>}
+                    {message.previewLink && (
+                      <div className="chat-result-card">
+                        <strong>作品已经生成</strong>
+                        <span>可以打开预览，也可以下载 zip 发给别人。</span>
+                        <div>
+                          <a href={message.previewLink} rel="noreferrer" target="_blank">打开作品 ↗</a>
+                          <a href={message.downloadLink || projectDownloadUrl()} rel="noreferrer">下载作品包</a>
+                          <button onClick={copyStartCommand} type="button">复制启动命令</button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                ))}
+                {chatStatus && <p className="chat-live-status">{chatStatus}</p>}
+              </div>
+              <div className="chat-composer">
+                {chatAttachments.length > 0 && (
+                  <div className="chat-file-strip">
+                    {chatAttachments.map((item) => (
+                      <span key={item.id}>
+                        {item.relativePath}
+                        <button aria-label={`移除 ${item.relativePath}`} onClick={() => setChatAttachments((current) => current.filter((entry) => entry.id !== item.id))} type="button">×</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <textarea
+                  aria-label="和小搭 Agent 对话"
+                  onChange={(event) => setChatInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                      event.preventDefault();
+                      void sendChatMessage();
+                    }
+                  }}
+                  placeholder="发消息给小搭，例如：用我上传的素材做一个马里奥风格跳跃 Demo……"
+                  rows={3}
+                  value={chatInput}
+                />
+                <div className="chat-composer-actions">
+                  <button onClick={() => chatFileInputRef.current?.click()} type="button">上传文件</button>
+                  <button onClick={() => chatFolderInputRef.current?.click()} type="button">上传文件夹</button>
+                  <button className="chat-send" disabled={!chatInput.trim() || isChatSending || health !== "ready"} onClick={() => void sendChatMessage()} type="button">
+                    {isChatSending ? "小搭处理中…" : "发送"}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
         </section>
 
         <aside className="inspector-pane" aria-label="节点与代码详情">
+          {appMode === "chat" ? (
+            <>
+              <div className="inspector-title"><span className="inspector-icon">⌁</span><div><small>AGENT CHAT</small><h2>项目操作</h2></div><span className={`state-badge ${writtenFiles.length === 3 ? "done" : "ready"}`}>{writtenFiles.length === 3 ? "可下载" : "生成中"}</span></div>
+              <div className="inspector-content chat-side-panel">
+                <div className="explain-card"><span>对话式创作</span><h3>更像 Codex / Claude 的聊天界面</h3><p>左侧选会话，中间对话，文件可以随消息上传。生成出的网页仍然会保存成当前项目的三个代码文件。</p></div>
+                <div className="download-card">
+                  <strong>本地下载</strong>
+                  <p>下载 zip 后可直接双击 index.html；如果打不开，就在解压后的文件夹运行 <code>python -m http.server 8000</code>，再打开 localhost:8000。</p>
+                  <button disabled={writtenFiles.length !== 3} onClick={downloadCurrentProject} type="button">下载当前项目</button>
+                  <button onClick={copyStartCommand} type="button">复制 Terminal 启动命令</button>
+                  {resultUrl && <a href={resultUrl} rel="noreferrer" target="_blank">打开当前预览 ↗</a>}
+                </div>
+                {storedAttachments.length > 0 && (
+                  <div className="chat-material-summary">
+                    <strong>已跟随项目的素材</strong>
+                    {storedAttachments.slice(0, 8).map((item) => <span key={item.stored_name}>{item.relative_path || item.original_name}</span>)}
+                    {storedAttachments.length > 8 && <small>还有 {storedAttachments.length - 8} 个素材</small>}
+                  </div>
+                )}
+                {error && <p className="studio-error">{error}</p>}
+              </div>
+            </>
+          ) : (
+            <>
           {panelMode === "brief" && (
             <>
               <div className="inspector-title"><span className="inspector-icon">✦</span><div><small>INPUT · PROMPT</small><h2>创作材料</h2></div></div>
               <div className="inspector-content">
                 <ActivityTimeline activity={activity} />
-                <div className={`explain-card ${workflowMode === "revise" ? "revision" : ""}`}><span>{workflowMode === "revise" ? `第 ${revisionRound} 轮修改` : "怎么工作？"}</span><h3>{workflowMode === "revise" ? "先说要改什么，再重新规划" : "先拆步骤，再逐个落盘"}</h3><p>{workflowMode === "revise" ? "左侧当前文件会继续保留。Agent 先读取旧代码并列出修改节点，只有你运行节点时才会覆盖对应文件。完成后还能继续开始下一轮。" : "中间每个节点都对应一次清楚的工作。运行节点后，真实文件才会出现在左侧，代码会自动在这里打开。"}</p></div>
+                <div className={`explain-card ${workflowMode === "revise" ? "revision" : ""}`}><span>{workflowMode === "revise" ? `第 ${revisionRound} 轮修改` : "怎么工作？"}</span><h3>{workflowMode === "revise" ? "先说要改什么，再重新规划" : "先拆步骤，再逐个保存"}</h3><p>{workflowMode === "revise" ? "左侧当前文件会继续保留。小搭先读取旧代码并列出修改节点，只有你运行节点时才会覆盖对应文件。完成后还能继续开始下一轮。" : "中间每个节点都对应一次清楚的工作。运行节点后，真实文件才会出现在左侧，代码会自动在这里打开。"}</p></div>
                 <div className="material-helper-card"><span>◇</span><p><strong>素材会持续跟随这个作品</strong><small>随时在中间的暂存区添加；开始下一轮修改时不会清空。</small></p></div>
-                <div className="teaching-note"><span>人的决定点</span><p>你可以修改 Agent 分析出的节点说明，并决定何时运行下一步。这里不会一键把所有代码写完。</p></div>
+                <div className="teaching-note"><span>两种生成方式</span><p>想教学就逐个节点运行，想快速出结果就点“一键到底”。节点说明和细节提示词仍然可以人工修改。</p></div>
                 {error && <p className="studio-error">{error}</p>}
               </div>
             </>
@@ -1013,8 +1933,24 @@ export default function NodeWorkspace() {
                 <input id="step-title" className="detail-input" disabled={["done", "skipped"].includes(currentStepState)} value={currentStep.title} onChange={(event) => updateSelectedStep("title", event.target.value)} />
                 <label className="detail-label" htmlFor="step-detail">这个节点要完成什么</label>
                 <textarea id="step-detail" className="detail-textarea" disabled={["done", "skipped"].includes(currentStepState)} rows={4} value={currentStep.detail} onChange={(event) => updateSelectedStep("detail", event.target.value)} />
+                {currentStep.output !== "preview" && (
+                  <div className="step-prompt-card">
+                    <label className="step-prompt-heading" htmlFor={`step-prompt-${currentStep.output}`}>给小搭助手的细节提示词</label>
+                    <textarea
+                      id={`step-prompt-${currentStep.output}`}
+                      className="detail-textarea step-prompt-textarea"
+                      disabled={["done", "skipped"].includes(currentStepState)}
+                      maxLength={2000}
+                      onChange={(event) => updateStepPrompt(currentStep.output, event.target.value)}
+                      placeholder={`例如：${currentStep.output === "index.html" ? "主标题要写“太空闯关”，页面里预留分数和开始按钮。" : currentStep.output === "style.css" ? "整体像像素游戏，按钮大一点，颜色更活泼。" : "点击开始后角色会跳，吃金币加分，碰到怪物扣生命。"}`}
+                      rows={4}
+                      value={currentStepPrompt}
+                    />
+                    <small className="step-prompt-hint">运行这个节点时，这段会一起交给小搭助手；只影响当前文件节点，不会自动改其它文件。</small>
+                  </div>
+                )}
                 <div className={`output-contract ${currentStepState === "skipped" ? "review-clear" : ""}`}><span>{currentStepState === "skipped" ? "审阅结论" : workflowMode === "revise" ? "本步修改" : "本步输出"}</span><strong>{currentStepState === "skipped" ? `${currentStep.output} 保持现状` : currentStep.output === "preview" ? "一个可以打开的作品链接" : `真实文件 /${projectId}/${currentStep.output}`}</strong><p>{currentStepState === "skipped" ? "GLM 已阅读现有代码，判断本轮要求不影响这个文件，因此不会覆盖它。" : currentStep.output === "preview" ? "读取三个更新后的文件，组合并重新打开页面。" : workflowMode === "revise" ? "运行前旧文件继续保留；运行后才会用修改后的完整文件覆盖。" : "运行后才会写入磁盘，并同步显示到左侧目录。"}</p></div>
-                {runningOutput === currentStep.output && <div className="agent-working"><i /><strong>Agent 正在完成这个节点</strong><small>生成完成后，右侧会自动切换到新代码。</small></div>}
+                {runningOutput === currentStep.output && <div className="agent-working"><i /><strong>小搭正在完成这个节点</strong><small>生成完成后，右侧会自动切换到新代码。</small></div>}
                 {currentStepState === "locked" && <div className="locked-note">先完成上一节点，才能保证当前文件有正确的上下文。</div>}
                 {currentStepState === "skipped" && <div className="review-clear-note">这个文件已经审阅通过，可以直接查看现有代码，不需要运行修改节点。</div>}
                 {error && failedOutput === currentStep.output && <p className="studio-error">{error}</p>}
@@ -1025,7 +1961,7 @@ export default function NodeWorkspace() {
 
           {panelMode === "file" && selectedFile && (
             <>
-              <div className="inspector-title"><span className={`inspector-icon ${FILE_META[selectedFile].color}`}>{FILE_META[selectedFile].icon}</span><div><small>FILE · READ ONLY</small><h2>{selectedFile}</h2></div><span className="state-badge done">已落盘</span></div>
+              <div className="inspector-title"><span className={`inspector-icon ${FILE_META[selectedFile].color}`}>{FILE_META[selectedFile].icon}</span><div><small>FILE · READ ONLY</small><h2>{selectedFile}</h2></div><span className="state-badge done">已保存</span></div>
               <div className="inspector-content code-content">
                 <ActivityTimeline activity={activity} />
                 <div className="file-result"><span>✓</span><p><strong>{workflowMode === "revise" ? "文件已完成本轮更新" : "文件已写入当前项目"}</strong><small>{stepSummaries[selectedFile] || FILE_META[selectedFile].label}</small></p></div>
@@ -1042,13 +1978,20 @@ export default function NodeWorkspace() {
                 {!selectedVersion && <ActivityTimeline activity={activity} />}
                 <div className="mini-browser"><div className="mini-browser-bar"><span><i /><i /><i /></span><code>{resultUrl}</code><button onClick={() => setPreviewUrl(selectedVersion ? `${API_URL}/api/projects/${projectId}/versions/${selectedVersion.version_id}/preview?v=${Date.now()}` : `${API_URL}/api/projects/${projectId}/preview?v=${Date.now()}`)} type="button">↻</button></div>{previewUrl && <iframe key={previewUrl} sandbox="allow-scripts" src={previewUrl} title={selectedVersion ? `${selectedVersion.version_id} 历史版本预览` : "作品预览"} />}</div>
                 <div className="result-link"><span>✓</span><p><small>{selectedVersion ? "不可变历史快照" : "本机作品链接"}</small><strong>{selectedVersion ? selectedVersion.summary || selectedVersion.message : "点击就能打开完整页面"}</strong><code>{resultUrl}</code></p></div>
-                <div className="result-actions"><a href={resultUrl ?? "#"} rel="noreferrer" target="_blank">打开作品 ↗</a><button onClick={copyResultLink} type="button">{copied ? "已复制" : "复制链接"}</button></div>
+                <div className="result-actions">
+                  <a href={resultUrl ?? "#"} rel="noreferrer" target="_blank">打开作品 ↗</a>
+                  <button onClick={copyResultLink} type="button">{copied ? "已复制" : "复制链接"}</button>
+                  <button disabled={writtenFiles.length !== 3} onClick={downloadCurrentProject} type="button">下载作品包</button>
+                  <button onClick={copyStartCommand} type="button">复制启动命令</button>
+                </div>
                 {selectedVersion ? (
                   <button className="revision-action" onClick={() => { setSelectedVersion(null); setPreviewUrl(`${API_URL}/api/projects/${projectId}/preview?v=${Date.now()}`); setResultUrl(`${API_URL}/p/${projectId}`); }} type="button">返回当前工作区</button>
                 ) : (
                   <button className="revision-action" onClick={startRevision} type="button">↻ 开始第 {revisionRound + 1} 轮修改</button>
                 )}
               </div>
+            </>
+          )}
             </>
           )}
         </aside>

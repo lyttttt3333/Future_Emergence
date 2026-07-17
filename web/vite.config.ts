@@ -33,6 +33,7 @@ const localBindingConfig = {
 
 export default defineConfig({
   server: {
+    allowedHosts: [".trycloudflare.com"],
     watch: {
       ignored: [
         "**/backend/generated_projects/**",

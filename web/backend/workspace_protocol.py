@@ -117,7 +117,7 @@ def begin_activity(
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
     _write_json(runtime / "activity-current.json", activity)
-    append_activity_event(project_id, activity_id, "request_received", "已接收任务")
+    append_activity_event(project_id, activity_id, "request_received", "小搭收到任务了")
     return activity_id
 
 

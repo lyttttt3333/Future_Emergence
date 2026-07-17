@@ -87,16 +87,17 @@ def start_claude(project: Path) -> subprocess.Popen[str]:
 
 def _tool_activity(name: str, tool_input: dict[str, Any]) -> tuple[str, str, str]:
     path = str(tool_input.get("file_path") or tool_input.get("path") or "")
-    short_path = Path(path).name if path else "项目文件"
+    short_path = Path(path).name if path else ""
+    visible_file = short_path if short_path in ALLOWED_FILES else ""
     mapping = {
-        "Read": ("tool_read", f"正在读取 {short_path}", path),
-        "Glob": ("tool_glob", "正在扫描项目文件", str(tool_input.get("pattern") or "")),
-        "Grep": ("tool_grep", "正在查找相关代码", str(tool_input.get("pattern") or "")),
-        "Write": ("tool_write", f"正在写入 {short_path}", path),
-        "Edit": ("tool_edit", f"正在修改 {short_path}", path),
-        "Bash": ("tool_bash", "正在运行代码检查", str(tool_input.get("description") or "本地命令")),
+        "Read": ("tool_read", f"正在读取 {visible_file}" if visible_file else "正在看需要的资料", visible_file),
+        "Glob": ("tool_glob", "正在找项目里的文件", ""),
+        "Grep": ("tool_grep", "正在找相关代码", ""),
+        "Write": ("tool_write", f"正在写入 {visible_file}" if visible_file else "正在保存这一步结果", visible_file),
+        "Edit": ("tool_edit", f"正在修改 {visible_file}" if visible_file else "正在调整作品内容", visible_file),
+        "Bash": ("tool_bash", "正在做本地检查", ""),
     }
-    return mapping.get(name, ("tool_use", f"正在使用 {name}", short_path))
+    return mapping.get(name, ("tool_use", "正在继续处理", visible_file))
 
 
 def run_job(
@@ -142,8 +143,7 @@ def run_job(
                     project_id,
                     activity_id,
                     "agent_ready",
-                    "Claude Code 已接收任务",
-                    f"{configured_model_alias()} → {actual_model}",
+                    "小搭助手开始工作",
                 )
         if event.get("type") == "user":
             replay_message = event.get("message") or {}
@@ -167,14 +167,14 @@ def run_job(
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "thinking":
-                    activity = ("model_thinking", "模型正在分析下一步", "")
+                    activity = ("model_thinking", "正在思考下一步怎么做", "")
                 elif block.get("type") == "tool_use":
                     activity = _tool_activity(
                         str(block.get("name") or "工具"),
                         block.get("input") if isinstance(block.get("input"), dict) else {},
                     )
                 elif block.get("type") == "text":
-                    activity = ("model_response", "模型正在整理完成结果", "")
+                    activity = ("model_response", "正在整理结果", "")
                 else:
                     continue
                 if activity != last_activity:
@@ -278,7 +278,7 @@ def main() -> None:
                     args.project_id,
                     activity_id,
                     "worker_started",
-                    "常驻 Agent 开始执行任务",
+                    "小搭助手开始动手",
                 )
             if process.poll() is not None:
                 process = start_claude(project)
@@ -302,7 +302,7 @@ def main() -> None:
                 args.project_id,
                 activity_id,
                 "scope_check",
-                "正在检查是否只修改了目标文件",
+                "正在确认没有改错地方",
             )
         restore_unexpected_files(args.project_id, project, before, allowed)
         worker_finished_at_ms = time.time_ns() // 1_000_000
@@ -321,7 +321,7 @@ def main() -> None:
                 args.project_id,
                 activity_id,
                 "agent_complete" if result.get("success") else "agent_error",
-                "Agent 后台收尾完成" if result.get("success") else "Agent 执行失败",
+                "小搭助手已经收尾完成" if result.get("success") else "小搭助手遇到问题",
                 state="completed" if result.get("success") else "error",
             )
         status_path = runtime / "status.json"

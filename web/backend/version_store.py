@@ -21,6 +21,7 @@ from .project_store import (
     project_material_path,
     read_project,
     read_project_materials,
+    sanitize_material_relative_path,
     validate_project_id,
 )
 
@@ -152,7 +153,9 @@ def archive_current_version(
                 material_directory.mkdir()
                 for material in materials:
                     source = project_material_path(project_id, str(material["stored_name"]))
-                    shutil.copy2(source, material_directory / str(material["stored_name"]))
+                    destination_path = material_directory / str(material["stored_name"])
+                    destination_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination_path)
             (staging / "manifest.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
@@ -179,12 +182,12 @@ def read_version_file(project_id: str, version_id: str, filename: str) -> str:
 def read_version_material(project_id: str, version_id: str, stored_name: str) -> Path:
     if not VERSION_ID_PATTERN.fullmatch(version_id):
         raise FileNotFoundError(version_id)
-    safe_name = Path(stored_name).name
+    safe_name = sanitize_material_relative_path(stored_name)
     if safe_name != stored_name or not safe_name:
         raise FileNotFoundError(stored_name)
     directory = (version_project_directory(project_id) / version_id / MATERIALS_DIRNAME).resolve()
     path = (directory / safe_name).resolve()
-    if path.parent != directory or not path.is_file() or path.is_symlink():
+    if directory not in (path, *path.parents) or not path.is_file() or path.is_symlink():
         raise FileNotFoundError(stored_name)
     return path
 
