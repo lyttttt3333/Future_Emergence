@@ -91,6 +91,11 @@ function wait(milliseconds: number) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function customPromptSummary(prompt = "") {
+  const cleaned = prompt.replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned.slice(0, 90) : "按照自定义功能说明处理这个知识点";
+}
+
 export function createLocalAgentService(options: { minDelay?: number; maxDelay?: number } = {}): AgentService {
   const minDelay = options.minDelay ?? 280;
   const maxDelay = options.maxDelay ?? 540;
@@ -155,6 +160,21 @@ export function createLocalAgentService(options: { minDelay?: number; maxDelay?:
         summary: "已生成检索计划（未访问互联网）",
         bullets: ["检索权威教材或课程标准中的定义", "寻找一个可验证的现实案例", "交叉检查关键数字与术语"],
         toolEvents: [{ name: "web.search", status: "simulated", message: "本地模式未配置真实搜索服务" }],
+      };
+    }
+
+    if (node.kind === "custom") {
+      const spec = node.customSpec;
+      const upstreamSummaries = upstream.filter((result) => result.kind !== "synthesis").map((result) => result.agentTitle + "：" + result.summary);
+      return {
+        nodeId: node.id,
+        kind: node.kind,
+        agentTitle: node.title,
+        summary: "已按自定义功能节点生成结果",
+        body: "自定义功能：" + (spec?.description || spec?.subtitle || node.subtitle) + "\n执行提示：" + customPromptSummary(spec?.prompt),
+        keywords: [topic, "自定义功能", node.title].filter(Boolean),
+        bullets: upstreamSummaries.length ? upstreamSummaries : ["读取主题：" + topic, "按照自定义提示词组织输出", spec?.outputHint ? "输出要求：" + spec.outputHint : "输出为摘要、正文和要点"],
+        toolEvents: [{ name: "custom.agent", status: "simulated", message: "本地模式按自定义节点配置生成占位结果" }],
       };
     }
 

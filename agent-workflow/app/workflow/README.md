@@ -4,8 +4,8 @@
 
 ## 文件职责
 
-- types.ts：节点、连线、结果、图谱、练习和 AgentService 类型
-- catalog.ts：Agent 积木目录，以及输入/知识图谱两个固定端点
+- types.ts：节点、连线、结果、图谱、练习、自定义功能节点配置和 AgentService 类型
+- catalog.ts：固定 Agent 积木目录，以及输入/知识图谱两个固定端点；页面内自定义节点不进入固定目录
 - engine.ts：连线合法性、拓扑排序和知识图谱汇总校验
 - knowledge-network.ts：知识图谱无环检查、锁定边保护、传递约简与同义概念合并
 - agent-service.ts：浏览器侧真实 API 客户端，以及仅供测试的本地替身
@@ -35,5 +35,25 @@
 - 练习输出使用 PracticeQuestion
 - 联网证据输出使用 SourceReference
 - 模型、耗时和 Token 信息写入 AgentExecution
+- `custom` 节点必须带 `customSpec`，服务端会校验功能名称和提示词后再执行
 
 真实服务故障时，应返回可识别错误，画布会把节点标为 error。
+
+## 自定义功能节点协议
+
+页面左侧“增加新功能节点”会生成 `kind: "custom"` 的节点，并把用户输入保存在 `customSpec`：
+
+~~~ts
+type CustomAgentSpec = {
+  icon: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  prompt: string;
+  outputHint: string;
+  tools: string[];
+  tone: string;
+};
+~~~
+
+运行时应把 `prompt` 和上游 Agent 结果一起交给模型，返回普通 `AgentResult`。如果节点缺少 `customSpec.title` 或 `customSpec.prompt`，服务端应拒绝执行，避免空白节点悄悄产生假结果。

@@ -7,6 +7,7 @@ export type AgentKind =
   | "quiz"
   | "graph"
   | "search"
+  | "custom"
   | "synthesis";
 
 export type NodeStatus = "idle" | "queued" | "running" | "done" | "error";
@@ -20,6 +21,7 @@ export type WorkflowNode = {
   y: number;
   status: NodeStatus;
   locked?: boolean;
+  customSpec?: CustomAgentSpec;
 };
 
 export type WorkflowEdge = {
@@ -38,6 +40,17 @@ export type AgentDefinition = {
   service: string;
   tools: string[];
   hidden?: boolean;
+};
+
+export type CustomAgentSpec = {
+  icon: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  prompt: string;
+  outputHint: string;
+  tools: string[];
+  tone: string;
 };
 
 export type KnowledgeGraphLayout = "layered" | "process" | "cycle" | "cluster" | "comparison";

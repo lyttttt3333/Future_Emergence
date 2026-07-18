@@ -24,7 +24,7 @@ type Usage = {
   outputTokens?: number;
 };
 
-const AGENT_KINDS = new Set(["definition", "context", "quiz", "graph", "search", "synthesis"]);
+const AGENT_KINDS = new Set(["definition", "context", "quiz", "graph", "search", "custom", "synthesis"]);
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -358,6 +358,19 @@ function normalizeQuestions(value: unknown): PracticeQuestion[] {
   return questions;
 }
 
+function normalizeOptionalQuestions(value: unknown): PracticeQuestion[] {
+  if (!Array.isArray(value)) return [];
+  const levels: PracticeQuestion["level"][] = ["理解", "应用", "挑战"];
+  return value.slice(0, 3).map((item, index) => {
+    const record = asRecord(item);
+    return {
+      level: levels.includes(record.level as PracticeQuestion["level"]) ? record.level as PracticeQuestion["level"] : levels[index] ?? "理解",
+      prompt: trimText(asString(record.prompt), 180),
+      answer: trimText(asString(record.answer), 320),
+    };
+  }).filter((item) => item.prompt && item.answer);
+}
+
 async function runDefinition(config: AgentRuntimeConfig, input: AgentRunInput): Promise<AgentResult> {
   const response = await callJsonAgent(
     config,
@@ -520,6 +533,43 @@ async function runSearch(config: AgentRuntimeConfig, input: AgentRunInput): Prom
   };
 }
 
+async function runCustom(config: AgentRuntimeConfig, input: AgentRunInput): Promise<AgentResult> {
+  const spec = input.node.customSpec;
+  if (!spec?.prompt.trim()) throw new Error("自定义功能节点缺少提示词");
+  const response = await callJsonAgent(
+    config,
+    "你是用户在 KID VIBE 里自定义的新功能 Agent。必须严格按照用户给出的功能说明和提示词工作，并结合上游 Agent 结果。语言面向 9-14 岁孩子，清楚、具体、可执行。只输出合法 json：{\"summary\":\"一句完成状态\",\"body\":\"主要结果正文\",\"keywords\":[\"关键词\"],\"bullets\":[\"要点\"],\"questions\":[{\"level\":\"理解\",\"prompt\":\"问题\",\"answer\":\"答案\"}]}。questions 可选；如果用户要求出题，就返回 2-3 道题。不要解释 JSON 格式，不要输出 markdown 代码块。",
+    "知识点：" + input.topic
+      + "\n自定义节点名称：" + input.node.title
+      + "\n一句话说明：" + (spec.description || input.node.subtitle)
+      + "\n用户定义的功能提示词：\n" + spec.prompt
+      + "\n期望输出：" + (spec.outputHint || "返回摘要、正文和 3-5 条要点")
+      + (spec.tools.length ? "\n工具/能力标签：" + spec.tools.join("、") : "")
+      + "\n上游材料：" + upstreamContext(input.upstream),
+    1800,
+  );
+  const data = asRecord(response.data);
+  const body = asString(data.body, asString(data.output, asString(data.result)));
+  const bullets = asStringArray(data.bullets ?? data.points ?? data.steps, 8);
+  const questions = normalizeOptionalQuestions(data.questions);
+  if (!body && !bullets.length && !questions.length) throw new Error("自定义功能节点没有返回可展示内容");
+  return {
+    nodeId: input.node.id,
+    kind: input.node.kind,
+    agentTitle: input.node.title,
+    summary: asString(data.summary, "已完成自定义功能节点"),
+    body: body || undefined,
+    keywords: asStringArray(data.keywords, 8),
+    bullets,
+    questions: questions.length ? questions : undefined,
+    toolEvents: [
+      { name: "custom.agent", status: "complete", message: "DeepSeek 按用户自定义提示词执行" },
+      ...spec.tools.slice(0, 4).map((tool) => ({ name: tool, status: "simulated" as const, message: "作为自定义能力标签传入模型" })),
+    ],
+    execution: execution(config, response.durationMs, response.usage),
+  };
+}
+
 async function runGraph(config: AgentRuntimeConfig, input: AgentRunInput): Promise<AgentResult> {
   const response = await callRelativeGraphAgent(
     config,
@@ -571,8 +621,26 @@ export async function runRealAgent(config: AgentRuntimeConfig, input: AgentRunIn
   if (input.node.kind === "quiz") return runQuiz(config, input);
   if (input.node.kind === "graph") return runGraph(config, input);
   if (input.node.kind === "search") return runSearch(config, input);
+  if (input.node.kind === "custom") return runCustom(config, input);
   if (input.node.kind === "synthesis") return runSynthesis(config, input);
   throw new Error("不支持的 Agent 类型：" + input.node.kind);
+}
+
+function validCustomSpec(value: unknown) {
+  const spec = asRecord(value);
+  const title = trimText(asString(spec.title), 80);
+  const prompt = trimText(asString(spec.prompt), 2200);
+  if (!title || !prompt) return undefined;
+  return {
+    icon: trimText(asString(spec.icon, "能"), 2),
+    title,
+    subtitle: trimText(asString(spec.subtitle, "自定义功能"), 80),
+    description: trimText(asString(spec.description, title), 320),
+    prompt,
+    outputHint: trimText(asString(spec.outputHint, "返回摘要、正文和要点"), 420),
+    tools: asStringArray(spec.tools, 6).map((tool) => trimText(tool, 32)),
+    tone: trimText(asString(spec.tone, "custom"), 24),
+  };
 }
 
 function validNode(value: unknown): WorkflowNode | null {
@@ -581,6 +649,8 @@ function validNode(value: unknown): WorkflowNode | null {
   if (!AGENT_KINDS.has(kind)) return null;
   const id = asString(node.id);
   if (!id) return null;
+  const customSpec = kind === "custom" ? validCustomSpec(node.customSpec) : undefined;
+  if (kind === "custom" && !customSpec) return null;
   return {
     id,
     kind: kind as WorkflowNode["kind"],
@@ -589,6 +659,7 @@ function validNode(value: unknown): WorkflowNode | null {
     x: 0,
     y: 0,
     status: "idle",
+    customSpec,
   };
 }
 

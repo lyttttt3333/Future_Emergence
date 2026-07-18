@@ -41,6 +41,67 @@ test("definition agent calls DeepSeek JSON API and exposes execution proof", asy
   }
 });
 
+test("custom function agent sends the user-defined prompt and returns structured output", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestPrompt = "";
+  globalThis.fetch = async (_input, init) => {
+    const request = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+    requestPrompt = request.messages.map((message) => message.content).join("\n");
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({
+        summary: "已完成错因分析",
+        body: "浮力最常见的错误是把浮力方向、排开液体体积和物体重力混在一起。",
+        keywords: ["浮力", "错因", "排开体积"],
+        bullets: ["先画受力方向", "再判断排开液体体积", "最后比较浮力和重力"],
+      }) } }],
+      usage: { prompt_tokens: 260, completion_tokens: 110 },
+    });
+  };
+  try {
+    const customNode: WorkflowNode = {
+      id: "custom-test",
+      kind: "custom",
+      title: "错因分析",
+      subtitle: "找出容易错在哪里",
+      x: 0,
+      y: 0,
+      status: "idle",
+      customSpec: {
+        icon: "能",
+        title: "错因分析",
+        subtitle: "找出容易错在哪里",
+        description: "分析这个知识点的常见错误。",
+        prompt: "根据上游内容找出 3 个常见错因，并给出避免犯错的方法。",
+        outputHint: "返回错因、原因和避免方法。",
+        tools: ["misconception.find"],
+        tone: "custom",
+      },
+    };
+    const result = await runRealAgent(config, {
+      node: customNode,
+      topic: "浮力",
+      upstream: [{
+        nodeId: "definition-1",
+        kind: "definition",
+        agentTitle: "定义讲解",
+        summary: "已解释浮力由上下压强差形成",
+        body: "浮力是液体或气体对物体产生的合力。",
+      }],
+    });
+
+    assert.match(requestPrompt, /用户在 KID VIBE 里自定义的新功能 Agent/);
+    assert.match(requestPrompt, /找出 3 个常见错因/);
+    assert.match(requestPrompt, /已解释浮力由上下压强差形成/);
+    assert.equal(result.kind, "custom");
+    assert.equal(result.execution?.inputTokens, 260);
+    assert.equal(result.toolEvents?.[0]?.name, "custom.agent");
+    assert.equal(result.toolEvents?.[1]?.status, "simulated");
+    assert.match(result.body ?? "", /浮力最常见的错误/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("context agent returns one layer of topic-specific relative concepts", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => Response.json({

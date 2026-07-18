@@ -5,7 +5,7 @@ import { AGENT_CATALOG, cloneInitialEdges, cloneInitialNodes, cloneRecommendedWo
 import { expandKnowledgeNode, realAgentService } from "../workflow/agent-service";
 import { buildExecutionPlan, reachableNodeIds, validateNewEdge } from "../workflow/engine";
 import { addKnowledgeLink, findEquivalentKnowledgeNode, reconcileKnowledgeExpansion, reduceKnowledgeLinks, type KnowledgeLink } from "../workflow/knowledge-network";
-import type { AgentResult, KnowledgeGraph, KnowledgeNodeExpansion, PracticeQuestion, SourceReference, WorkflowEdge, WorkflowNode } from "../workflow/types";
+import type { AgentDefinition, AgentResult, CustomAgentSpec, KnowledgeGraph, KnowledgeNodeExpansion, PracticeQuestion, SourceReference, WorkflowEdge, WorkflowNode } from "../workflow/types";
 
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 134;
@@ -14,6 +14,35 @@ const CANVAS_HEIGHT = 1050;
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 1.6;
 const STORAGE_KEY = "kid-vibe-agent-workflow-draft";
+const DEFAULT_CUSTOM_OUTPUT = "输出一句摘要、3-5 条要点和一段清楚的结果，方便继续接到后面的工作流。";
+
+type AgentDisplayDefinition = Pick<AgentDefinition, "icon" | "title" | "subtitle" | "description" | "tone" | "service" | "tools">;
+
+function splitToolLabels(value: string) {
+  return value.split(/[，,、\n]/).map((item) => item.trim()).filter(Boolean).slice(0, 6);
+}
+
+function displayDefinitionForNode(node: WorkflowNode | null): AgentDisplayDefinition | null {
+  if (!node) return null;
+  const fixed = definitionFor(node.kind);
+  if (fixed) return fixed;
+  if (node.kind !== "custom" || !node.customSpec) return null;
+  return {
+    icon: node.customSpec.icon || "能",
+    title: node.customSpec.title || node.title,
+    subtitle: node.customSpec.subtitle || node.subtitle,
+    description: node.customSpec.description || "用户自己定义的新功能节点。",
+    tone: node.customSpec.tone || "custom",
+    service: "custom.prompt.v1",
+    tools: node.customSpec.tools,
+  };
+}
+
+function displayDefinitionForResult(kind: AgentResult["kind"]): Pick<AgentDisplayDefinition, "icon" | "tone"> {
+  const fixed = definitionFor(kind);
+  if (fixed) return fixed;
+  return kind === "custom" ? { icon: "能", tone: "custom" } : { icon: "合", tone: "dark" };
+}
 
 function nextCustomCounter(nodes: WorkflowNode[], edges: WorkflowEdge[]) {
   const ids = [...nodes.map((node) => node.id), ...edges.map((edge) => edge.id)];
@@ -558,9 +587,10 @@ function ResultDetail({ result }: { result: AgentResult }) {
   if (result.kind === "synthesis" && result.graph) {
     return <article className="result-detail result-synthesis result-graph-product" data-testid="result-synthesis"><GraphView key={result.nodeId} graph={result.graph} questions={result.questions} sessionKey={result.graph.center} /></article>;
   }
+  const display = displayDefinitionForResult(result.kind);
   return (
     <article className={"result-detail result-" + result.kind} data-testid={"result-" + result.kind}>
-      <header><span>{definitionFor(result.kind)?.icon ?? "合"}</span><div><small>{result.kind.toUpperCase()} AGENT</small><h3>{result.agentTitle}</h3></div></header>
+      <header><span className={"agent-icon tiny " + display.tone}>{display.icon}</span><div><small>{result.kind.toUpperCase()} AGENT</small><h3>{result.agentTitle}</h3></div></header>
       {result.execution ? (
         <div className="execution-proof" data-testid="execution-proof">
           <span className={result.execution.mode}><i />{result.execution.mode === "web-search" ? "真实联网" : result.execution.mode === "tool" ? "确定性工具" : result.execution.mode === "local" ? "本地模拟" : "真实模型"}</span>
@@ -610,6 +640,7 @@ export default function WorkflowStudio() {
   const [runState, setRunState] = useState<"idle" | "running" | "done" | "error">("idle");
   const [notice, setNotice] = useState("从左侧添加 Agent，再把每条路线连接到知识图谱");
   const [serviceInfo, setServiceInfo] = useState<{ ready: boolean; provider: string; model: string; search: string } | null>(null);
+  const [customDraft, setCustomDraft] = useState({ title: "", subtitle: "自定义功能", description: "", prompt: "", outputHint: DEFAULT_CUSTOM_OUTPUT, toolsText: "" });
   const dragRef = useRef<{ nodeId: string; offsetX: number; offsetY: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
@@ -651,7 +682,7 @@ export default function WorkflowStudio() {
   }, []);
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
-  const selectedDefinition = selectedNode ? definitionFor(selectedNode.kind) : null;
+  const selectedDefinition = displayDefinitionForNode(selectedNode);
   const selectedConnections = selectedNode ? edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id) : [];
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null;
   const edgeModels = useMemo(() => edges.map((edge) => ({
@@ -662,6 +693,27 @@ export default function WorkflowStudio() {
 
   function updateNode(nodeId: string, update: Partial<WorkflowNode>) {
     setNodes((current) => current.map((node) => node.id === nodeId ? { ...node, ...update } : node));
+  }
+
+  function updateNodeTitle(nodeId: string, title: string) {
+    setNodes((current) => current.map((node) => node.id === nodeId ? {
+      ...node,
+      title,
+      customSpec: node.customSpec ? { ...node.customSpec, title } : node.customSpec,
+    } : node));
+  }
+
+  function updateCustomSpec(nodeId: string, update: Partial<CustomAgentSpec>) {
+    setNodes((current) => current.map((node) => {
+      if (node.id !== nodeId || node.kind !== "custom" || !node.customSpec) return node;
+      const customSpec = { ...node.customSpec, ...update };
+      return {
+        ...node,
+        title: update.title ?? node.title,
+        subtitle: update.subtitle ?? node.subtitle,
+        customSpec,
+      };
+    }));
   }
 
   function changeZoom(nextZoom: number) {
@@ -721,6 +773,48 @@ export default function WorkflowStudio() {
     setSelectedNodeId(id);
     setSelectedEdgeId(null);
     setNotice("已添加第 " + count + " 个“" + definition.title + "”，请连接输入与输出端口");
+  }
+
+  function addCustomAgent() {
+    const title = customDraft.title.trim();
+    const prompt = customDraft.prompt.trim();
+    if (!title) {
+      setNotice("请先给新功能节点起一个名字");
+      return;
+    }
+    if (!prompt) {
+      setNotice("请写清楚这个新功能节点要做什么");
+      return;
+    }
+    const tools = splitToolLabels(customDraft.toolsText);
+    const spec: CustomAgentSpec = {
+      icon: "能",
+      title,
+      subtitle: customDraft.subtitle.trim() || "自定义功能",
+      description: customDraft.description.trim() || title,
+      prompt,
+      outputHint: customDraft.outputHint.trim() || DEFAULT_CUSTOM_OUTPUT,
+      tools,
+      tone: "custom",
+    };
+    const id = "custom-function-custom-" + idCounterRef.current;
+    idCounterRef.current += 1;
+    const position = openNodePosition(nodes);
+    const next: WorkflowNode = {
+      id,
+      kind: "custom",
+      title: spec.title,
+      subtitle: spec.subtitle,
+      x: position.x,
+      y: position.y,
+      status: "idle",
+      customSpec: spec,
+    };
+    setNodes((current) => [...current, next]);
+    setSelectedNodeId(id);
+    setSelectedEdgeId(null);
+    setCustomDraft({ title: "", subtitle: "自定义功能", description: "", prompt: "", outputHint: DEFAULT_CUSTOM_OUTPUT, toolsText: "" });
+    setNotice("已增加新功能节点“" + title + "”，请把它接到你的工作流里");
   }
 
   function removeNode(nodeId: string) {
@@ -938,7 +1032,7 @@ export default function WorkflowStudio() {
           <div className="panel-heading">
             <span>01</span><div><small>AGENT BLOCKS</small><h2>选择智能积木</h2></div>
           </div>
-          <p className="panel-intro">点击添加能力节点，再用节点两侧的端口连接学习路线。</p>
+          <p className="panel-intro">点击添加能力节点，再用节点两侧的端口连接自己的工作流。</p>
           <div className="agent-list">
             {AGENT_CATALOG.filter((agent) => !agent.hidden).map((agent) => (
               <button type="button" className="agent-card" key={agent.kind} data-testid={"add-" + agent.kind} onClick={() => addAgent(agent.kind)} aria-label={"添加" + agent.title}>
@@ -948,15 +1042,34 @@ export default function WorkflowStudio() {
             ))}
           </div>
 
+          <form className="custom-agent-builder" onSubmit={(event) => { event.preventDefault(); addCustomAgent(); }}>
+            <div className="custom-builder-head"><span>＋</span><div><strong>增加新功能节点</strong><small>像搭积木一样设计一个自己的 Agent</small></div></div>
+            <label>功能名称<input data-testid="custom-agent-title" aria-label="自定义功能名称" value={customDraft.title} onChange={(event) => setCustomDraft((draft) => ({ ...draft, title: event.target.value }))} placeholder="例如：错因分析 Agent" /></label>
+            <label>一句话说明<input data-testid="custom-agent-subtitle" aria-label="自定义功能一句话说明" value={customDraft.subtitle} onChange={(event) => setCustomDraft((draft) => ({ ...draft, subtitle: event.target.value }))} placeholder="例如：帮我找出容易错在哪里" /></label>
+            <label>功能说明<textarea data-testid="custom-agent-description" aria-label="自定义功能说明" value={customDraft.description} onChange={(event) => setCustomDraft((draft) => ({ ...draft, description: event.target.value }))} placeholder="写下你想让这个节点负责什么，它会怎样处理前面节点的结果。" /></label>
+            <label>具体提示词<textarea data-testid="custom-agent-prompt" aria-label="自定义功能提示词" value={customDraft.prompt} onChange={(event) => setCustomDraft((draft) => ({ ...draft, prompt: event.target.value }))} placeholder="例如：根据前面节点的内容，帮我分析这个知识点最容易混淆的地方，并给出避免犯错的方法。" /></label>
+            <label>期望输出<textarea data-testid="custom-agent-output" aria-label="自定义功能期望输出" value={customDraft.outputHint} onChange={(event) => setCustomDraft((draft) => ({ ...draft, outputHint: event.target.value }))} /></label>
+            <label>工具标签<input data-testid="custom-agent-tools" aria-label="自定义功能工具标签" value={customDraft.toolsText} onChange={(event) => setCustomDraft((draft) => ({ ...draft, toolsText: event.target.value }))} placeholder="可选，如 rubrics.check, misconception.find" /></label>
+            <button type="submit" data-testid="add-custom-agent">增加新功能节点</button>
+          </form>
+
           <div className="inspector">
             <div className="inspector-label"><span>NODE INSPECTOR</span><b>{selectedNode ? "已选择" : "未选择"}</b></div>
             {selectedNode ? (
               <>
                 <div className="inspector-title"><span className={"agent-icon tiny " + (selectedDefinition?.tone ?? "dark")}>{selectedDefinition?.icon ?? "•"}</span><div><strong>{selectedNode.title}</strong><small>{selectedNode.id}</small></div></div>
                 <p>{selectedDefinition?.description ?? "工作流固定节点"}</p>
-                <label>节点名称<input data-testid="node-title-input" aria-label="节点名称" value={selectedNode.title} onChange={(event) => updateNode(selectedNode.id, { title: event.target.value })} /></label>
+                <label>节点名称<input data-testid="node-title-input" aria-label="节点名称" value={selectedNode.title} onChange={(event) => updateNodeTitle(selectedNode.id, event.target.value)} /></label>
                 <div className="service-line"><span>API 服务</span><code>{selectedDefinition?.service ?? "workflow.input"}</code></div>
                 <div className="tool-chips">{selectedDefinition?.tools.length ? selectedDefinition.tools.map((tool) => <span key={tool}>{tool}</span>) : <span className="muted">不使用工具</span>}</div>
+                {selectedNode.kind === "custom" && selectedNode.customSpec ? (
+                  <div className="custom-node-editor">
+                    <label>功能说明<textarea data-testid="selected-custom-description" value={selectedNode.customSpec.description} onChange={(event) => updateCustomSpec(selectedNode.id, { description: event.target.value })} /></label>
+                    <label>具体提示词<textarea data-testid="selected-custom-prompt" value={selectedNode.customSpec.prompt} onChange={(event) => updateCustomSpec(selectedNode.id, { prompt: event.target.value })} /></label>
+                    <label>期望输出<textarea data-testid="selected-custom-output" value={selectedNode.customSpec.outputHint} onChange={(event) => updateCustomSpec(selectedNode.id, { outputHint: event.target.value })} /></label>
+                    <label>工具标签<input data-testid="selected-custom-tools" value={selectedNode.customSpec.tools.join("，")} onChange={(event) => updateCustomSpec(selectedNode.id, { tools: splitToolLabels(event.target.value) })} /></label>
+                  </div>
+                ) : null}
                 <div className="connection-list">
                   <strong>节点连接</strong>
                   {selectedConnections.length ? selectedConnections.map((edge) => {
@@ -1032,7 +1145,7 @@ export default function WorkflowStudio() {
                 })}
               </svg>
               {nodes.map((node) => {
-                const definition = definitionFor(node.kind);
+                const definition = displayDefinitionForNode(node);
                 const isSelected = node.id === selectedNodeId;
                 return (
                   <article
@@ -1101,7 +1214,7 @@ export default function WorkflowStudio() {
 
             <div className="result-tabs">
               <button className={activeResultId === "overview" ? "active" : ""} onClick={() => setActiveResultId("overview")}>总览</button>
-              {results.map((result) => <button className={activeResultId === result.nodeId ? "active" : ""} data-testid={"result-tab-" + result.nodeId} key={result.nodeId} onClick={() => setActiveResultId(result.nodeId)}>{definitionFor(result.kind)?.icon ?? "合"}</button>)}
+              {results.map((result) => <button className={activeResultId === result.nodeId ? "active" : ""} data-testid={"result-tab-" + result.nodeId} key={result.nodeId} onClick={() => setActiveResultId(result.nodeId)}>{displayDefinitionForResult(result.kind).icon}</button>)}
             </div>
 
             <div className="result-area" data-testid="result-area" aria-live="polite">
@@ -1116,7 +1229,7 @@ export default function WorkflowStudio() {
                   <div className="overview-title"><span>✓</span><div><strong>协作结果</strong><small>{results.length} 个 Agent 已返回</small></div></div>
                   {results.map((result) => (
                     <button key={result.nodeId} onClick={() => setActiveResultId(result.nodeId)}>
-                      <span className={"agent-icon tiny " + (definitionFor(result.kind)?.tone ?? "dark")}>{definitionFor(result.kind)?.icon ?? "合"}</span>
+                      <span className={"agent-icon tiny " + displayDefinitionForResult(result.kind).tone}>{displayDefinitionForResult(result.kind).icon}</span>
                       <span><strong>{result.agentTitle}</strong><small>{result.summary}</small></span><b>›</b>
                     </button>
                   ))}

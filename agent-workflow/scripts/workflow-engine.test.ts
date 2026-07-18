@@ -61,6 +61,40 @@ test("a complete workflow is a valid acyclic execution plan", () => {
   assert.equal(new Set(plan.order.map((node) => node.id)).size, nodes.length);
 });
 
+test("custom function nodes can be connected into an executable workflow", () => {
+  const nodes: WorkflowNode[] = [
+    ...cloneInitialNodes(),
+    {
+      id: "custom-1",
+      kind: "custom",
+      title: "错因分析",
+      subtitle: "找出容易错在哪里",
+      x: 320,
+      y: 260,
+      status: "idle",
+      customSpec: {
+        icon: "能",
+        title: "错因分析",
+        subtitle: "找出容易错在哪里",
+        description: "分析这个知识点的常见错误。",
+        prompt: "根据上游内容找出 3 个常见错因，并给出避免犯错的方法。",
+        outputHint: "返回错因、原因和避免方法。",
+        tools: ["misconception.find"],
+        tone: "custom",
+      },
+    },
+  ];
+  const edges: WorkflowEdge[] = [
+    { id: "input-custom", source: "input-1", target: "custom-1" },
+    { id: "custom-output", source: "custom-1", target: "synthesis-1" },
+  ];
+  const plan = buildExecutionPlan(nodes, edges);
+
+  assert.equal(plan.ok, true);
+  assert.equal(plan.skipped, 0);
+  assert.deepEqual(plan.order.map((node) => node.kind), ["input", "custom", "synthesis"]);
+});
+
 test("disconnected nodes are skipped instead of executed", () => {
   const { nodes, edges } = completeWorkflow();
   nodes.push({ id: "search-disconnected", kind: "search", title: "检索", subtitle: "未连接", x: 0, y: 0, status: "idle" });
@@ -163,4 +197,42 @@ test("local test double keeps search explicitly simulated", async () => {
   assert.equal(result.toolEvents?.[0]?.name, "web.search");
   assert.equal(result.toolEvents?.[0]?.status, "simulated");
   assert.match(result.summary, /未访问互联网/);
+});
+
+test("local test double exposes custom function node output", async () => {
+  const service = createLocalAgentService({ minDelay: 0, maxDelay: 0 });
+  const node: WorkflowNode = {
+    id: "custom-test",
+    kind: "custom",
+    title: "错因分析",
+    subtitle: "找出容易错在哪里",
+    x: 0,
+    y: 0,
+    status: "idle",
+    customSpec: {
+      icon: "能",
+      title: "错因分析",
+      subtitle: "找出容易错在哪里",
+      description: "分析常见错误。",
+      prompt: "请找出浮力学习中最容易混淆的 3 个点。",
+      outputHint: "输出错因、例子和避免方法。",
+      tools: ["misconception.find"],
+      tone: "custom",
+    },
+  };
+  const upstream: AgentResult[] = [{
+    nodeId: "definition-1",
+    kind: "definition",
+    agentTitle: "定义讲解",
+    summary: "已生成核心定义",
+    body: "浮力是流体对物体产生的向上合力。",
+  }];
+  const result = await service.run({ node, topic: "浮力", upstream });
+
+  assert.equal(result.kind, "custom");
+  assert.match(result.body ?? "", /分析常见错误/);
+  assert.match(result.body ?? "", /最容易混淆/);
+  assert.deepEqual(result.bullets, ["定义讲解：已生成核心定义"]);
+  assert.equal(result.toolEvents?.[0]?.name, "custom.agent");
+  assert.equal(result.toolEvents?.[0]?.status, "simulated");
 });
